@@ -53,6 +53,24 @@ void main() {
       expect(find.text('Created Dec 9, 2026'), findsOneWidget);
     });
 
+    testWidgets('announces the status as plain text', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpTile(tester, testContainer());
+
+      final semantics = tester.widget<Semantics>(
+        find
+            .ancestor(of: find.byType(Chip), matching: find.byType(Semantics))
+            .first,
+      );
+      expect(semantics.properties.label, 'Running');
+      expect(semantics.excludeSemantics, isTrue);
+      expect(
+        tester.getSemantics(find.byType(ContainerTile)),
+        isSemantics(hasCheckedState: false),
+      );
+      handle.dispose();
+    });
+
     testWidgets('pauses a running container', (tester) async {
       await pumpTile(tester, testContainer());
 

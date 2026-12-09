@@ -79,6 +79,7 @@ class CreateContainerDialog extends StatelessWidget {
                   onChanged: cubit.imageChanged,
                   onSubmitted: (_) => cubit.submit(),
                 ),
+                if (inProgress) const _InProgressHint(),
                 const _CreateContainerErrorText(),
               ],
             ),
@@ -119,6 +120,10 @@ class _CreateContainerErrorText extends StatelessWidget {
             CreateContainerError.conflict => l10n.createContainerConflictError,
             CreateContainerError.invalid =>
               message ?? l10n.createContainerInvalidError,
+            CreateContainerError.imageNotFound =>
+              message ?? l10n.createContainerImageNotFoundError,
+            CreateContainerError.imagePull =>
+              message ?? l10n.createContainerImagePullError,
             CreateContainerError.network => l10n.containersNetworkError,
             CreateContainerError.unauthorized =>
               l10n.containersUnauthorizedError,
@@ -126,6 +131,27 @@ class _CreateContainerErrorText extends StatelessWidget {
           },
           key: const Key('createContainerDialog_error_text'),
           style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      ),
+    );
+  }
+}
+
+/// Explains why creating a container can take long: the server may be
+/// pulling its image, and reports no progress.
+class _InProgressHint extends StatelessWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Semantics(
+        liveRegion: true,
+        child: Text(
+          context.l10n.createContainerInProgressHint,
+          key: const Key('createContainerDialog_inProgress_text'),
+          style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
     );

@@ -126,13 +126,18 @@ class ContainerStatusChip extends StatelessWidget {
         colors.onErrorContainer,
       ),
     };
-    return Chip(
-      label: Text(label),
-      labelStyle: TextStyle(color: foreground),
-      backgroundColor: background,
-      side: BorderSide.none,
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    // Read as plain text: the chip's own semantics announce a checkbox.
+    return Semantics(
+      label: label,
+      excludeSemantics: true,
+      child: Chip(
+        label: Text(label),
+        labelStyle: TextStyle(color: foreground),
+        backgroundColor: background,
+        side: BorderSide.none,
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
     );
   }
 }
