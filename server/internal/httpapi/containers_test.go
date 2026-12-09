@@ -19,6 +19,7 @@ import (
 
 type fakeContainers struct {
 	list      []containers.Container
+	get       containers.Container // returned by Get; sample when zero
 	err       error
 	gotName   string
 	gotImage  string
@@ -33,6 +34,17 @@ var sample = containers.Container{
 
 func (f *fakeContainers) List(context.Context) ([]containers.Container, error) {
 	return f.list, f.err
+}
+
+func (f *fakeContainers) Get(_ context.Context, id string) (containers.Container, error) {
+	f.gotID = id
+	if f.err != nil {
+		return containers.Container{}, f.err
+	}
+	if f.get.ID == "" {
+		return sample, nil
+	}
+	return f.get, nil
 }
 
 func (f *fakeContainers) Create(_ context.Context, name, image string) (containers.Container, error) {

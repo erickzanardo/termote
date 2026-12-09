@@ -27,6 +27,9 @@ type Options struct {
 	// Containers backs the /api/containers routes; they are not registered
 	// when nil.
 	Containers ContainerService
+	// Terminals backs GET /api/containers/{id}/terminal; it is not
+	// registered unless both Containers and Terminals are set.
+	Terminals TerminalService
 	// DevCORSOrigin, when set, is allowed to call the API cross-origin with
 	// credentials. Meant for local development only.
 	DevCORSOrigin string
@@ -46,6 +49,10 @@ func NewRouter(opts Options) http.Handler {
 	api.HandleFunc("GET /api/auth/me", opts.Auth.HandleMe)
 	if opts.Containers != nil {
 		containerHandlers{svc: opts.Containers, logger: opts.Logger}.register(api)
+		if opts.Terminals != nil {
+			th := terminalHandler{auth: opts.Auth, containers: opts.Containers, terminals: opts.Terminals, logger: opts.Logger}
+			api.HandleFunc("GET /api/containers/{id}/terminal", th.serve)
+		}
 	}
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -175,8 +182,8 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
-// Unwrap lets http.ResponseController reach the underlying writer (needed
-// later for WebSocket hijacking).
+// Unwrap lets http.ResponseController and the WebSocket library reach the
+// underlying writer to hijack the connection.
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
