@@ -148,12 +148,18 @@ func OpenShell(ctx context.Context, docker Docker, containerID string, size Size
 // shellEnv returns the environment added to the shell exec. Without a UTF-8
 // locale, readline treats bytes >= 0x80 as Meta keys, so typing non-ASCII
 // text runs editing commands. Many images set no locale, so LANG=C.UTF-8 is
-// added unless the container's own environment sets LANG or LC_ALL.
+// added unless the container's own environment sets a non-empty LANG or
+// LC_ALL (an empty value means the C locale, like an unset one).
+//
+// C.UTF-8 is built into musl and glibc >= 2.35, and Debian-based images ship
+// it. Some older glibc images (CentOS 7, Amazon Linux 2) lack it: there bash
+// warns "setlocale: LC_CTYPE: cannot change locale" and stays in the C
+// locale, as it did without LANG.
 func shellEnv(containerEnv []string) []string {
 	env := []string{"TERM=xterm-256color"}
 	for _, kv := range containerEnv {
-		name, _, _ := strings.Cut(kv, "=")
-		if name == "LANG" || name == "LC_ALL" {
+		name, value, _ := strings.Cut(kv, "=")
+		if (name == "LANG" || name == "LC_ALL") && value != "" {
 			return env
 		}
 	}

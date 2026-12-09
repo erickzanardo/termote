@@ -213,7 +213,7 @@ func TestOpenShellKeepsImageLocale(t *testing.T) {
 	for _, env := range [][]string{
 		{"PATH=/bin", "LANG=pt_BR.UTF-8"},
 		{"LC_ALL=en_US.UTF-8"},
-		{"LANG="},
+		{"LANG=", "LC_ALL=C.UTF-8"},
 	} {
 		t.Run(strings.Join(env, ","), func(t *testing.T) {
 			d := &fakeDocker{containerEnv: env, inspect: []client.ExecInspectResult{exited3}}
@@ -230,7 +230,7 @@ func TestOpenShellKeepsImageLocale(t *testing.T) {
 }
 
 func TestShellEnvAddsLocale(t *testing.T) {
-	for _, env := range [][]string{nil, {"PATH=/bin", "LANGUAGE=pt", "LC_CTYPE=C"}} {
+	for _, env := range [][]string{nil, {"PATH=/bin", "LANGUAGE=pt", "LC_CTYPE=C"}, {"LANG=", "LC_ALL="}} {
 		if got := shellEnv(env); !slices.Equal(got, []string{"TERM=xterm-256color", "LANG=C.UTF-8"}) {
 			t.Errorf("shellEnv(%v) = %v", env, got)
 		}
