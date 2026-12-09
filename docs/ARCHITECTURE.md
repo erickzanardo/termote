@@ -1,0 +1,192 @@
+# Termote — Architecture (MVP)
+
+Termote is a self-hosted platform to create containers and access them through a
+terminal in the browser. It is installed from source on a VPS/server and started
+with a single `docker compose up`.
+
+## MVP scope
+
+- Authenticate on the web portal (single user, credentials from env vars).
+- Home page lists all Termote containers; from there the user can create,
+  pause/resume, delete, or open a container.
+- Opening a container navigates to a terminal page connected to a shell inside it.
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Web portal | Flutter web, following Very Good Ventures' layered architecture |
+| Backend | Go, using the official Docker SDK |
+| Persistence | None for the MVP: Docker is the source of truth (containers are labeled) |
+| Auth | Single user via `TERMOTE_USERNAME` / `TERMOTE_PASSWORD`, HttpOnly session cookie |
+| Pause / Resume | `docker stop` / `docker start`: frees CPU and RAM, keeps the filesystem |
+| Images | Free-form image name, defaulting to `TERMOTE_DEFAULT_IMAGE` |
+| TLS | Caddy reverse proxy with automatic HTTPS |
+
+## High-level architecture
+
+```
+                  ┌──────────────────────── docker compose ────────────────────────┐
+ Browser ──HTTPS──▶  caddy (TLS, reverse proxy)                                    │
+                  │      │                                                          │
+                  │      ▼                                                          │
+                  │  termote (single image)                                         │
+                  │   ├─ serves the Flutter web build (static files)                │
+                  │   ├─ REST API   /api/...                                        │
+                  │   └─ WebSocket  /api/containers/{id}/terminal                   │
+                  │      │                                                          │
+                  │      ▼  /var/run/docker.sock                                    │
+                  │  Docker Engine ──▶ user containers (label termote.managed=true) │
+                  └─────────────────────────────────────────────────────────────────┘
+```
+
+- **Single app image + Caddy.** A multi-stage Dockerfile builds the Flutter web
+  app, builds the Go binary, and ships both in one small runtime image. The UI and
+  API share the same origin, so there is no CORS and cookies just work.
+- **No database.** Every container created by Termote gets the label
+  `termote.managed=true`. Listing filters by that label; name, image, status and
+  creation date all come from Docker.
+- **Caddy** obtains certificates automatically for `TERMOTE_DOMAIN`. Users who
+  already run their own reverse proxy can disable it via a compose profile.
+
+## Configuration
+
+```
+TERMOTE_USERNAME=admin
+TERMOTE_PASSWORD=change-me
+TERMOTE_DOMAIN=termote.example.com
+TERMOTE_DEFAULT_IMAGE=ubuntu:24.04
+TERMOTE_CONTAINER_MEMORY=1g        # optional default limits
+TERMOTE_CONTAINER_CPUS=1
+```
+
+## Backend (Go)
+
+### API
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/auth/login` | `{username, password}` → sets session cookie |
+| POST | `/api/auth/logout` | Clears the session |
+| GET | `/api/auth/me` | Used at app start to restore the session |
+| GET | `/api/containers` | Managed containers only |
+| POST | `/api/containers` | `{name, image}` → pulls the image if missing, creates and starts |
+| POST | `/api/containers/{id}/pause` | `docker stop` |
+| POST | `/api/containers/{id}/resume` | `docker start` |
+| DELETE | `/api/containers/{id}` | Force remove |
+| GET (WS) | `/api/containers/{id}/terminal` | Interactive shell |
+
+### Authentication
+
+- Credentials compared in constant time; login attempts are rate limited.
+- Sessions are opaque IDs stored in memory, sent as an **HttpOnly, Secure,
+  SameSite=Strict** cookie. Restarting the server logs the user out (acceptable
+  for a single user).
+- Cookies (instead of a bearer token) are used because browsers cannot set
+  custom headers on WebSocket connections; this way the terminal socket is
+  authenticated exactly like the REST API.
+- WebSocket upgrades validate the `Origin` header to prevent cross-site
+  WebSocket hijacking.
+
+### Terminal bridge
+
+1. Create an exec with `Tty: true`, stdin attached, running `/bin/bash` and
+   falling back to `/bin/sh`.
+2. Attach to the exec (hijacked bidirectional stream).
+3. Pump bytes between the stream and the WebSocket.
+4. Protocol:
+   - **Binary frames**: raw terminal I/O.
+   - **Text frames**: JSON control messages, e.g.
+     `{"type":"resize","cols":120,"rows":40}` → exec resize.
+5. Closing the socket ends the shell. In the MVP each "open" starts a new session.
+
+### Container creation
+
+- Containers run `sleep infinity` with `init: true` so they stay alive without an
+  attached session.
+- Default CPU/memory limits are applied from env vars.
+- Containers are attached to a dedicated `termote-workloads` network, isolated
+  from the network the Termote app runs on.
+
+### Security notes
+
+Mounting `/var/run/docker.sock` effectively grants root on the host. This is
+inherent to the product and must be stated clearly in the README. The `termote`
+service should never expose ports directly — only Caddy is reachable.
+
+## Web portal (Flutter, VGV layered architecture)
+
+Created with `very_good create flutter_app`, using `very_good_analysis`, `bloc`,
+`go_router`, `mocktail` and `bloc_test`, targeting 100% test coverage.
+
+```
+web/
+  lib/
+    app/            # App widget, router (auth-driven redirects), theme
+    login/          # LoginBloc + view
+    home/           # ContainersBloc, CreateContainerCubit, list view, create dialog
+    terminal/       # TerminalBloc + view (xterm.dart)
+  packages/
+    termote_api_client/        # DATA: HTTP + WebSocket client, raw DTOs
+    authentication_repository/ # REPOSITORY: login/logout/me, Stream<AuthStatus>
+    containers_repository/     # REPOSITORY: list/create/pause/resume/delete, Container model
+    terminal_repository/       # REPOSITORY: openSession(id) → TerminalSession
+```
+
+- **Data layer** — `termote_api_client` talks HTTP/WS using relative URLs
+  (same origin).
+- **Repository layer** — maps DTOs to domain models (`Container`,
+  `ContainerStatus`) and hides the socket protocol behind `TerminalSession`
+  (output stream, `write`, `resize`, `close`).
+- **Business logic layer** — `AppBloc` (auth status, drives router redirects),
+  `LoginBloc`, `ContainersBloc` (load/refresh/per-item actions),
+  `CreateContainerCubit`, `TerminalBloc` (connecting/connected/disconnected/error).
+- **Presentation layer** — login page; home page with the container list (status
+  chip, pause/resume, delete with confirmation, open); terminal page.
+
+### Terminal widget
+
+Use [`xterm`](https://pub.dev/packages/xterm) (xterm.dart), which supports Flutter
+web. If it falls short on web (IME/keyboard handling, performance), fall back to
+xterm.js embedded through `HtmlElementView`, kept behind the same widget API.
+This is the main UX risk and should be spiked at the start of M3.
+
+### Local development
+
+Run `flutter run -d chrome` against the Go server in a dev mode that allows CORS
+from localhost (with credentials), or build the web app and let Go serve it.
+
+## Repository layout
+
+```
+termote/
+  docker-compose.yml
+  .env.example
+  Caddyfile
+  Dockerfile            # flutter build web → go build → minimal runtime image
+  server/               # Go module: cmd/termote, internal/{auth,containers,terminal,httpapi}
+  web/                  # Flutter app + packages/
+  docs/
+  .github/workflows/    # Flutter tests (VGV workflows), go test, docker build
+```
+
+Install flow: `git clone … && cp .env.example .env && docker compose up -d`.
+
+## Milestones
+
+1. **M0 — Skeleton:** repo, Dockerfile, compose, Caddy, Go health endpoint, empty
+   VGV Flutter app served by Go, CI.
+2. **M1 — Auth:** login endpoint, sessions, middleware; login page, `AppBloc`,
+   router guard.
+3. **M2 — Containers:** create/list/pause/resume/delete API and home page.
+4. **M3 — Terminal:** xterm.dart spike, WebSocket bridge, resize, terminal page.
+5. **M4 — Hardening:** rate limiting, resource limits, error states, README with
+   security notes, first tagged release.
+
+## Post-MVP ideas
+
+- Persistent terminal sessions (tmux inside containers).
+- Volumes and data backups.
+- Multi-user support (SQLite).
+- Image presets / templates.
+- Port forwarding to services running inside containers.
