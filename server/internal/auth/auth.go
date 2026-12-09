@@ -151,7 +151,10 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	http.SetCookie(w, s.cookie(sess.ID, sess.ExpiresAt, int(s.ttl.Seconds())))
+	// Round MaxAge up so sub-second TTLs never yield MaxAge 0 (omitted); the
+	// store still enforces the exact expiry.
+	maxAge := int(math.Ceil(s.ttl.Seconds()))
+	http.SetCookie(w, s.cookie(sess.ID, sess.ExpiresAt, maxAge))
 	s.logger.Info("login succeeded", slog.String("ip", ip))
 	writeJSON(w, http.StatusOK, userResponse{Username: sess.Username})
 }

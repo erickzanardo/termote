@@ -105,6 +105,19 @@ func TestLoginFailure(t *testing.T) {
 	}
 }
 
+func TestLoginSubSecondTTLRoundsMaxAgeUp(t *testing.T) {
+	for ttl, want := range map[time.Duration]int{
+		500 * time.Millisecond:  1,
+		1500 * time.Millisecond: 2,
+		time.Second:             1,
+	} {
+		s := newTestService(t, newFakeClock(), Options{SessionTTL: ttl})
+		if c := sessionCookie(t, login(t, s, "admin", "s3cret")); c.MaxAge != want {
+			t.Errorf("ttl %v: MaxAge = %d, want %d", ttl, c.MaxAge, want)
+		}
+	}
+}
+
 func TestLoginBadRequests(t *testing.T) {
 	s := newTestService(t, newFakeClock(), Options{})
 
