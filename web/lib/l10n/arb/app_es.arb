@@ -3,5 +3,15 @@
     "appTitle": "Termote",
     "loginPageTitle": "Iniciar sesión",
     "homePageTitle": "Contenedores",
-    "terminalPageTitle": "Terminal: {containerId}"
+    "terminalPageTitle": "Terminal: {containerId}",
+    "logoutButtonTooltip": "Cerrar sesión",
+    "loginUsernameLabel": "Usuario",
+    "loginPasswordLabel": "Contraseña",
+    "loginSubmitButton": "Iniciar sesión",
+    "loginInvalidCredentialsError": "Usuario o contraseña incorrectos.",
+    "loginTooManyAttemptsError": "Demasiados intentos. Inténtalo más tarde.",
+    "loginNetworkError": "No se pudo conectar con el servidor. Revisa tu conexión.",
+    "loginServerError": "Algo salió mal. Inténtalo de nuevo.",
+    "logoutFailedMessage": "No se pudo cerrar sesión. Inténtalo de nuevo.",
+    "loginInProgressLabel": "Iniciando sesión"
 }

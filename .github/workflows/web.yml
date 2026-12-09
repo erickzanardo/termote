@@ -5,6 +5,8 @@ on:
     paths:
       - "web/**"
       - "!web/packages/**"
+      - "web/packages/authentication_repository/**"
+      - "web/packages/termote_api_client/**"
       - ".github/workflows/web.yml"
   push:
     branches:
@@ -12,6 +14,8 @@ on:
     paths:
       - "web/**"
       - "!web/packages/**"
+      - "web/packages/authentication_repository/**"
+      - "web/packages/termote_api_client/**"
       - ".github/workflows/web.yml"
 
 concurrency:
