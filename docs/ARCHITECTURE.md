@@ -140,11 +140,14 @@ like one that does not exist.
      ignored. When the shell exits the server sends
      `{"type":"exit","code":N}`.
    - **Close codes**: 1000 shell exited, 1001 server shutting down, 1007
-     malformed control message, 1011 stream to the shell failed.
+     malformed control message, 1008 too much input pending for a shell that
+     is not reading, 1011 stream to the shell failed.
    - The server pings every 30s so idle sessions survive proxies.
 5. Closing the socket ends the shell. Docker does not end an exec when its
-   attach stream closes, so the shell prints its PID first and the server
-   sends it `SIGHUP` on close, like a terminal hangup (`nohup` jobs survive).
+   attach stream closes, so the shell prints its PID first. On close the
+   server sends `SIGHUP` (then `SIGCONT`) to every process in the shell's
+   session, like a terminal hangup, using only `sh` builtins. Jobs end with
+   bash, dash and busybox ash alike; `nohup` jobs and daemons survive.
    In the MVP each "open" starts a new session.
 
 ### Container creation

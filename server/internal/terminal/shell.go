@@ -64,7 +64,26 @@ var _ Docker = (*client.Client)(nil)
 // does not end an exec when its attach stream closes.
 const shellScript = `echo "$$"; if [ -x /bin/bash ]; then exec /bin/bash; fi; exec /bin/sh`
 
-const (
+// hangupScript does what the kernel does when a terminal hangs up: it sends
+// SIGHUP, then SIGCONT for stopped jobs, to every process in session $1. A
+// TTY exec runs the shell as a session leader, so its PID is the session ID.
+// Signaling the whole session also ends jobs under shells that do not
+// forward SIGHUP to them (dash, busybox ash). Processes that ignore SIGHUP
+// (nohup) or started their own session (daemons) survive. Only sh builtins
+// are used, so it works in minimal images.
+const hangupScript = `sid=$1
+for d in /proc/[0-9]*; do
+	read -r stat 2>/dev/null < "$d/stat" || continue
+	stat=${stat##*) }
+	set -- $stat
+	if [ "$4" = "$sid" ]; then
+		kill -HUP "${d#/proc/}" 2>/dev/null
+		kill -CONT "${d#/proc/}" 2>/dev/null
+	fi
+done`
+
+// Timeouts; variables so tests can shorten them.
+var (
 	// pidTimeout bounds how long Open waits for the shell's PID line.
 	pidTimeout = 10 * time.Second
 	// closeTimeout bounds the Docker calls made when closing a shell.
@@ -104,9 +123,13 @@ func OpenShell(ctx context.Context, docker Docker, containerID string, size Size
 	}
 	pid, err := readPID(attached.Conn, attached.Reader)
 	if err != nil {
-		// Without a PID the shell cannot be hung up later; do not leave it
-		// running unattended.
-		sh.Close()
+		// Without a PID the shell cannot be hung up, and closing the stream
+		// alone leaves it running. As a best effort, ask it to exit: a shell
+		// that is reading the TTY, or starts reading it later, gets the
+		// command (Ctrl-U first clears any pending input).
+		_ = attached.Conn.SetWriteDeadline(time.Now().Add(time.Second))
+		_, _ = attached.Conn.Write([]byte("\x15exit\r"))
+		_ = sh.Close()
 		return nil, err
 	}
 	sh.pid = pid
@@ -171,8 +194,8 @@ func (s *dockerShell) ExitCode(ctx context.Context) (int, error) {
 	}
 }
 
-// Close hangs the shell up with SIGHUP, as closing a terminal would, then
-// closes the attach stream. Background jobs started with nohup survive.
+// Close hangs up the shell's session (see hangupScript), as closing a
+// terminal would, then closes the attach stream.
 func (s *dockerShell) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
@@ -197,7 +220,7 @@ func (s *dockerShell) hangup() error {
 		return nil
 	}
 	kill, err := s.docker.ExecCreate(ctx, s.containerID, client.ExecCreateOptions{
-		Cmd: []string{"/bin/sh", "-c", "kill -HUP " + strconv.Itoa(s.pid)},
+		Cmd: []string{"/bin/sh", "-c", hangupScript, "hangup", strconv.Itoa(s.pid)},
 	})
 	if err != nil {
 		return fmt.Errorf("create hangup exec: %w", err)

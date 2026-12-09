@@ -72,6 +72,8 @@ func (f *fakeTerminals) Serve(ctx context.Context, ws *websocket.Conn, sh termin
 	f.srv.Serve(ctx, ws, sh)
 }
 
+func (f *fakeTerminals) CloseShell(sh terminal.Shell) { f.srv.CloseShell(sh) }
+
 func (f *fakeTerminals) openCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -184,10 +186,13 @@ func TestTerminalSession(t *testing.T) {
 	header.Set("Cookie", cookie.Name+"="+cookie.Value)
 	url := "ws" + strings.TrimPrefix(hs.URL, "http") + "/api/containers/dev/terminal?cols=120&rows=40"
 	ws, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
+	if resp != nil && resp.Body != nil {
+		resp.Body.Close()
+	}
 	if err != nil {
 		t.Fatalf("dial: %v (response %v)", err, resp)
 	}
-	defer ws.CloseNow()
+	defer func() { _ = ws.CloseNow() }()
 
 	if svc.gotID != "dev" {
 		t.Errorf("looked up %q", svc.gotID)

@@ -20,6 +20,8 @@ import (
 type TerminalService interface {
 	Open(ctx context.Context, containerID string, size terminal.Size) (terminal.Shell, error)
 	Serve(ctx context.Context, ws *websocket.Conn, sh terminal.Shell)
+	// CloseShell closes a shell from Open that will not be served.
+	CloseShell(sh terminal.Shell)
 }
 
 var _ TerminalService = (*terminal.Server)(nil)
@@ -73,9 +75,7 @@ func (h terminalHandler) serve(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Accept has already answered the request.
 		h.logger.Warn("websocket upgrade failed", slog.Any("error", err))
-		if cerr := sh.Close(); cerr != nil {
-			h.logger.Warn("close shell", slog.Any("error", cerr))
-		}
+		h.terminals.CloseShell(sh)
 		return
 	}
 	h.logger.Info("terminal session started", slog.String("container", c.ID))

@@ -27,6 +27,13 @@ type fakeShell struct {
 	exitCode int
 	exitErr  error
 
+	// blockWrites, when set, makes Write block until the shell is closed,
+	// like a shell that does not read its input.
+	blockWrites bool
+	// releaseClose, when set, makes Close block until it is closed, like a
+	// slow hangup.
+	releaseClose chan struct{}
+
 	closeOnce sync.Once
 	closed    chan struct{}
 }
@@ -50,6 +57,10 @@ func (f *fakeShell) Write(p []byte) (int, error) {
 		return 0, errors.New("closed")
 	default:
 	}
+	if f.blockWrites {
+		<-f.closed
+		return 0, errors.New("closed")
+	}
 	f.input <- append([]byte(nil), p...)
 	return len(p), nil
 }
@@ -63,6 +74,9 @@ func (f *fakeShell) ExitCode(context.Context) (int, error) { return f.exitCode, 
 
 func (f *fakeShell) Close() error {
 	f.closeOnce.Do(func() {
+		if f.releaseClose != nil {
+			<-f.releaseClose
+		}
 		close(f.closed)
 		f.outR.CloseWithError(errors.New("shell closed"))
 	})
@@ -91,7 +105,12 @@ type harness struct {
 // start runs a Server behind an httptest server and dials it.
 func start(t *testing.T, opts Options) *harness {
 	t.Helper()
-	h := &harness{srv: New(opts), shell: newFakeShell(), served: make(chan struct{})}
+	return startWith(t, New(opts), newFakeShell())
+}
+
+func startWith(t *testing.T, srv *Server, shell *fakeShell) *harness {
+	t.Helper()
+	h := &harness{srv: srv, shell: shell, served: make(chan struct{})}
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -103,15 +122,22 @@ func start(t *testing.T, opts Options) *harness {
 	}))
 	t.Cleanup(hs.Close)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(hs.URL, "http"), nil)
+	h.ws = dial(t, hs.URL)
+	return h
+}
+
+// dial opens a WebSocket to the httptest server at url.
+func dial(t *testing.T, url string) *websocket.Conn {
+	t.Helper()
+	ws, resp, err := websocket.Dial(ctx(t), "ws"+strings.TrimPrefix(url, "http"), nil)
+	if resp != nil && resp.Body != nil {
+		resp.Body.Close()
+	}
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	t.Cleanup(func() { ws.CloseNow() })
-	h.ws = ws
-	return h
+	t.Cleanup(func() { _ = ws.CloseNow() })
+	return ws
 }
 
 func (h *harness) waitServed(t *testing.T) {
@@ -141,7 +167,7 @@ func readUntilClose(t *testing.T, ws *websocket.Conn) websocket.StatusCode {
 
 func TestOutputIsSentAsBinary(t *testing.T) {
 	h := start(t, Options{})
-	go h.shell.out.Write([]byte("hello\r\n"))
+	go func() { _, _ = h.shell.out.Write([]byte("hello\r\n")) }()
 
 	typ, data, err := h.ws.Read(ctx(t))
 	if err != nil {
@@ -292,23 +318,95 @@ func TestServeAfterCloseAllRefuses(t *testing.T) {
 	srv := New(Options{})
 	srv.CloseAll()
 	shell := newFakeShell()
-	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		srv.Serve(r.Context(), ws, shell)
-	}))
-	defer hs.Close()
-	ws, _, err := websocket.Dial(ctx(t), "ws"+strings.TrimPrefix(hs.URL, "http"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.CloseNow()
-	if got := readUntilClose(t, ws); got != websocket.StatusGoingAway {
+	shell.releaseClose = make(chan struct{})
+	h := startWith(t, srv, shell)
+	if got := readUntilClose(t, h.ws); got != websocket.StatusGoingAway {
 		t.Fatalf("close status = %v", got)
 	}
+
+	// Wait covers the refused session's shell hangup.
+	short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := srv.Wait(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Wait returned %v while the hangup is in progress", err)
+	}
+	close(shell.releaseClose)
+	if err := srv.Wait(ctx(t)); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
 	shell.waitClosed(t)
+}
+
+func TestCloseShellIsWaitedFor(t *testing.T) {
+	srv := New(Options{})
+	shell := newFakeShell()
+	shell.releaseClose = make(chan struct{})
+	done := make(chan struct{})
+	go func() { srv.CloseShell(shell); close(done) }()
+
+	// Wait for CloseShell to be in progress.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		srv.mu.Lock()
+		active := srv.active
+		srv.mu.Unlock()
+		if active == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("CloseShell not tracked")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := srv.Wait(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Wait returned %v while CloseShell is in progress", err)
+	}
+	close(shell.releaseClose)
+	<-done
+	if err := srv.Wait(ctx(t)); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+}
+
+func TestStalledShellDoesNotStopPongs(t *testing.T) {
+	shell := newFakeShell()
+	shell.blockWrites = true
+	h := startWith(t, New(Options{PingInterval: 10 * time.Millisecond, PingTimeout: 100 * time.Millisecond}), shell)
+	if err := h.ws.Write(ctx(t), websocket.MessageBinary, []byte("pasted text")); err != nil {
+		t.Fatal(err)
+	}
+	readCtx := h.ws.CloseRead(t.Context())
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case <-h.shell.closed:
+		t.Fatal("session dropped while the shell was not reading input")
+	case <-readCtx.Done():
+		t.Fatal("connection closed")
+	default:
+	}
+}
+
+func TestInputBacklogLimit(t *testing.T) {
+	shell := newFakeShell()
+	shell.blockWrites = true
+	h := startWith(t, New(Options{}), shell)
+
+	// Write until the server gives up; the close frame ends the writes.
+	go func() {
+		chunk := make([]byte, maxMessage)
+		for range maxInputBacklog/maxMessage + 2 {
+			if err := h.ws.Write(t.Context(), websocket.MessageBinary, chunk); err != nil {
+				return
+			}
+		}
+	}()
+	if got := readUntilClose(t, h.ws); got != websocket.StatusPolicyViolation {
+		t.Fatalf("close status = %v", got)
+	}
+	h.shell.waitClosed(t)
+	h.waitServed(t)
 }
 
 func TestKeepAliveKeepsResponsiveClient(t *testing.T) {
