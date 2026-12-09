@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func lookupFrom(env map[string]string) func(string) (string, bool) {
@@ -26,6 +27,7 @@ func TestLoadFromDefaults(t *testing.T) {
 		DefaultImage: "ubuntu:24.04",
 		ListenAddr:   ":8080",
 		StaticDir:    "static",
+		CookieSecure: true,
 	}
 	if cfg != want {
 		t.Fatalf("got %+v, want %+v", cfg, want)
@@ -41,6 +43,10 @@ func TestLoadFromAllValues(t *testing.T) {
 		EnvContainerCPUs:   "0.5",
 		EnvListenAddr:      "127.0.0.1:9000",
 		EnvStaticDir:       "/srv/web",
+		EnvSessionTTL:      "2h",
+		EnvCookieInsecure:  "true",
+		EnvTrustProxy:      "1",
+		EnvDevCORSOrigin:   "http://LocalHost:3000/",
 	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -53,6 +59,10 @@ func TestLoadFromAllValues(t *testing.T) {
 		ContainerCPUs:   0.5,
 		ListenAddr:      "127.0.0.1:9000",
 		StaticDir:       "/srv/web",
+		SessionTTL:      2 * time.Hour,
+		CookieSecure:    false,
+		TrustProxy:      true,
+		DevCORSOrigin:   "http://localhost:3000",
 	}
 	if cfg != want {
 		t.Fatalf("got %+v, want %+v", cfg, want)
@@ -64,11 +74,18 @@ func TestLoadFromReportsAllErrors(t *testing.T) {
 		EnvUsername:        "   ",
 		EnvContainerMemory: "lots",
 		EnvContainerCPUs:   "-1",
+		EnvSessionTTL:      "forever",
+		EnvCookieInsecure:  "maybe",
+		EnvTrustProxy:      "yes please",
+		EnvDevCORSOrigin:   "https://evil.example",
 	}))
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	for _, want := range []string{EnvUsername, EnvPassword, EnvContainerMemory, EnvContainerCPUs} {
+	for _, want := range []string{
+		EnvUsername, EnvPassword, EnvContainerMemory, EnvContainerCPUs,
+		EnvSessionTTL, EnvCookieInsecure, EnvTrustProxy, EnvDevCORSOrigin,
+	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
 		}
@@ -113,5 +130,36 @@ func TestParseMemory(t *testing.T) {
 				t.Fatalf("got %d, want %d", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseLocalOrigin(t *testing.T) {
+	valid := map[string]string{
+		"http://localhost:3000":  "http://localhost:3000",
+		"http://127.0.0.1:8080/": "http://127.0.0.1:8080",
+		"https://[::1]:443":      "https://[::1]",
+		"http://localhost:80":    "http://localhost",
+		"https://localhost:80":   "https://localhost:80",
+		"HTTP://LOCALHOST":       "http://localhost",
+	}
+	for in, want := range valid {
+		got, err := ParseLocalOrigin(in)
+		if err != nil || got != want {
+			t.Errorf("ParseLocalOrigin(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{
+		"localhost:3000",
+		"ftp://localhost",
+		"http://example.com",
+		"http://localhost.evil.com",
+		"http://localhost:3000/app",
+		"http://localhost:3000?x=1",
+		"http://user@localhost:3000",
+		"*",
+	} {
+		if _, err := ParseLocalOrigin(in); err == nil {
+			t.Errorf("ParseLocalOrigin(%q): expected an error", in)
+		}
 	}
 }
