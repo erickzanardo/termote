@@ -108,17 +108,29 @@ With `TERMOTE_TRUST_PROXY=true`, Termote rate-limits logins by the **last**
 entry of `X-Forwarded-For`, which is the one your proxy adds. Two proxy
 behaviors are safe:
 
-- **Set** the header to the client's address (nginx:
-  `proxy_set_header X-Forwarded-For $remote_addr;`).
+- **Set** the header to the client's address, dropping any value the client
+  sent. Caddy and Traefik do this by default, as long as you have not
+  configured trusted proxies (Caddy's `trusted_proxies`, Traefik's
+  `forwardedHeaders.trustedIPs` or `insecure`). In nginx:
+  `proxy_set_header X-Forwarded-For $remote_addr;`.
 - **Append** the client's address to whatever the client sent (nginx:
-  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, Caddy's and
-  Traefik's default). The real address ends up last, so a spoofed value sent
-  by the client is ignored.
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). The real
+  address ends up last, so a spoofed value sent by the client is ignored.
 
 The only unsafe setup is a proxy that forwards the client's `X-Forwarded-For`
 **unchanged**: clients could then choose their own rate-limit bucket and guess
-passwords without limit. If your proxy chain has more than one hop, make sure
-the hop directly in front of Termote adds the real client address last.
+passwords without limit.
+
+**Several proxies in a row.** Termote only reads the last entry, which is the
+address of whatever connected to the proxy directly in front of it. If that
+proxy sits behind another one (a load balancer or CDN) and you turn on
+trusted proxies so it keeps the upstream header, it appends the *upstream
+proxy's* address, not the client's. Logins are still not spoofable, but every
+client then shares one rate-limit bucket, so a few failed attempts lock
+everyone out for a while. To avoid that, have the proxy in front of Termote
+replace the header with the client address it resolved (Caddy:
+`header_up X-Forwarded-For {client_ip}`; nginx with the `realip` module:
+`proxy_set_header X-Forwarded-For $remote_addr;`).
 
 ### nginx example
 

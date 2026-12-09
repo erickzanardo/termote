@@ -18,9 +18,9 @@
 #      Termote rate-limits logins by the last entry (TERMOTE_TRUST_PROXY
 #      below). Setting the header or appending to it are both fine; only a
 #      proxy that forwards the client's header unchanged is unsafe, because
-#      clients could then pick their own rate-limit bucket. Caddy appends by
-#      default; for nginx, `$remote_addr` and `$proxy_add_x_forwarded_for`
-#      both work.
+#      clients could then pick their own rate-limit bucket. Caddy and Traefik
+#      set the header by default (unless you configure trusted proxies); for
+#      nginx, `$remote_addr` and `$proxy_add_x_forwarded_for` both work.
 #
 #   Never publish termote on a public interface: serve it over HTTPS only.
 #   See docs/SELF_HOSTING.md for the full guide and an nginx example.
