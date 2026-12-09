@@ -49,6 +49,7 @@ type Shell interface {
 // Docker is the subset of the Docker client used to run shells. *client.Client
 // implements it.
 type Docker interface {
+	ContainerInspect(ctx context.Context, containerID string, options client.ContainerInspectOptions) (client.ContainerInspectResult, error)
 	ExecCreate(ctx context.Context, containerID string, options client.ExecCreateOptions) (client.ExecCreateResult, error)
 	ExecAttach(ctx context.Context, execID string, options client.ExecAttachOptions) (client.ExecAttachResult, error)
 	ExecStart(ctx context.Context, execID string, options client.ExecStartOptions) (client.ExecStartResult, error)
@@ -97,6 +98,14 @@ var (
 // OpenShell starts an interactive shell in the running container containerID
 // and attaches to it. A zero size leaves Docker's default.
 func OpenShell(ctx context.Context, docker Docker, containerID string, size Size) (Shell, error) {
+	inspected, err := docker.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("inspect container: %w", err)
+	}
+	var containerEnv []string
+	if inspected.Container.Config != nil {
+		containerEnv = inspected.Container.Config.Env
+	}
 	console := client.ConsoleSize{Height: size.Rows, Width: size.Cols}
 	created, err := docker.ExecCreate(ctx, containerID, client.ExecCreateOptions{
 		TTY:          true,
@@ -104,7 +113,7 @@ func OpenShell(ctx context.Context, docker Docker, containerID string, size Size
 		AttachStdout: true,
 		AttachStderr: true,
 		ConsoleSize:  console,
-		Env:          []string{"TERM=xterm-256color"},
+		Env:          shellEnv(containerEnv),
 		Cmd:          []string{"/bin/sh", "-c", shellScript},
 	})
 	if err != nil {
@@ -134,6 +143,21 @@ func OpenShell(ctx context.Context, docker Docker, containerID string, size Size
 	}
 	sh.pid = pid
 	return sh, nil
+}
+
+// shellEnv returns the environment added to the shell exec. Without a UTF-8
+// locale, readline treats bytes >= 0x80 as Meta keys, so typing non-ASCII
+// text runs editing commands. Many images set no locale, so LANG=C.UTF-8 is
+// added unless the container's own environment sets LANG or LC_ALL.
+func shellEnv(containerEnv []string) []string {
+	env := []string{"TERM=xterm-256color"}
+	for _, kv := range containerEnv {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == "LANG" || name == "LC_ALL" {
+			return env
+		}
+	}
+	return append(env, "LANG=C.UTF-8")
 }
 
 // readPID reads the PID line printed by shellScript. The TTY turns "\n"
