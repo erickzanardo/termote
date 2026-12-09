@@ -11,6 +11,8 @@ dependencies:
   authentication_repository:
     path: packages/authentication_repository
   bloc: ^9.2.1
+  containers_repository:
+    path: packages/containers_repository
   equatable: ^3.0.0
   flutter:
     sdk: flutter

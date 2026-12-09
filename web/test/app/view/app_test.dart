@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:authentication_repository/authentication_repository.dart';
+import 'package:containers_repository/containers_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:termote/app/app.dart';
@@ -12,10 +13,13 @@ import '../../helpers/helpers.dart';
 void main() {
   group('App', () {
     late AuthenticationRepository authenticationRepository;
+    late ContainersRepository containersRepository;
     late StreamController<AuthStatus> statusController;
 
     setUp(() {
       authenticationRepository = MockAuthenticationRepository();
+      containersRepository = MockContainersRepository();
+      when(containersRepository.listContainers).thenAnswer((_) async => []);
       statusController = StreamController<AuthStatus>.broadcast();
       when(() => authenticationRepository.status)
           .thenAnswer((_) => statusController.stream);
@@ -30,7 +34,10 @@ void main() {
 
     testWidgets('restores the session behind a splash page', (tester) async {
       await tester.pumpWidget(
-        App(authenticationRepository: authenticationRepository),
+        App(
+          authenticationRepository: authenticationRepository,
+          containersRepository: containersRepository,
+        ),
       );
       await tester.pump();
 
@@ -40,7 +47,10 @@ void main() {
 
     testWidgets('shows the login page when unauthenticated', (tester) async {
       await tester.pumpWidget(
-        App(authenticationRepository: authenticationRepository),
+        App(
+          authenticationRepository: authenticationRepository,
+          containersRepository: containersRepository,
+        ),
       );
       await tester.pump();
 
@@ -52,7 +62,10 @@ void main() {
 
     testWidgets('logs out from the home page', (tester) async {
       await tester.pumpWidget(
-        App(authenticationRepository: authenticationRepository),
+        App(
+          authenticationRepository: authenticationRepository,
+          containersRepository: containersRepository,
+        ),
       );
       await tester.pump();
 
