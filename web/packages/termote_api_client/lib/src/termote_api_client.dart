@@ -60,6 +60,58 @@ class TermoteApiClient {
     return _decode<AuthUser>(response, AuthUser.fromJson);
   }
 
+  /// Lists the containers managed by Termote.
+  Future<List<ContainerDto>> listContainers() async {
+    final response = await _send(() => _httpClient.get(_uri('api/containers')));
+    return _decode<List<ContainerDto>>(response, ContainerDto.listFromJson);
+  }
+
+  /// Creates and starts a container called [name].
+  ///
+  /// When [image] is omitted or blank the server uses its default image.
+  /// A name conflict surfaces as a [ServerException] with status code `409`.
+  Future<ContainerDto> createContainer({
+    required String name,
+    String? image,
+  }) async {
+    final trimmedImage = image?.trim();
+    final requestImage = trimmedImage == null || trimmedImage.isEmpty
+        ? null
+        : trimmedImage;
+    final response = await _send(
+      () => _httpClient.post(
+        _uri('api/containers'),
+        headers: _jsonHeaders,
+        body: jsonEncode({'name': name, 'image': ?requestImage}),
+      ),
+    );
+    return _decode<ContainerDto>(response, ContainerDto.fromJson);
+  }
+
+  /// Pauses (stops) the container with [id], keeping its filesystem.
+  Future<void> pauseContainer(String id) async {
+    await _send(() => _httpClient.post(_containerUri(id, '/pause')));
+  }
+
+  /// Resumes (starts) the container with [id].
+  Future<void> resumeContainer(String id) async {
+    await _send(() => _httpClient.post(_containerUri(id, '/resume')));
+  }
+
+  /// Deletes the container with [id].
+  Future<void> deleteContainer(String id) async {
+    await _send(() => _httpClient.delete(_containerUri(id)));
+  }
+
+  /// Throws an [ArgumentError] when [id] is empty or made only of dots, which
+  /// would resolve to another endpoint.
+  Uri _containerUri(String id, [String action = '']) {
+    if (id.isEmpty || id.split('').every((char) => char == '.')) {
+      throw ArgumentError.value(id, 'id', 'Not a valid container id');
+    }
+    return _uri('api/containers/${Uri.encodeComponent(id)}$action');
+  }
+
   Uri _uri(String path) => _baseUrl.resolve(path);
 
   Future<http.Response> _send(Future<http.Response> Function() request) async {

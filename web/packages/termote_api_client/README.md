@@ -15,7 +15,16 @@ final client = TermoteApiClient(httpClient: http.Client());
 await client.login(username: 'admin', password: 'secret');
 final user = await client.me(); // AuthUser(username: admin)
 await client.logout();
+
+final containers = await client.listContainers();
+final dev = await client.createContainer(name: 'dev', image: 'ubuntu:24.04');
+await client.pauseContainer(dev.id);
+await client.resumeContainer(dev.id);
+await client.deleteContainer(dev.id);
 ```
+
+The payloads are described in [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md),
+"Containers payloads".
 
 Requests use relative URLs (`/api/...`) by default, so the portal talks to the
 server it was served from. Pass `baseUrl` to target another origin.

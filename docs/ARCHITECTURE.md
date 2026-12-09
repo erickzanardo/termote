@@ -82,6 +82,34 @@ TERMOTE_DEV_CORS_ORIGIN=           # e.g. http://localhost:3000 (localhost only)
 | DELETE | `/api/containers/{id}` | Force remove |
 | GET (WS) | `/api/containers/{id}/terminal` | Interactive shell |
 
+### Containers payloads
+
+All bodies are JSON; errors are `{"error": "<message>"}`.
+
+A container is serialized as:
+
+```json
+{
+  "id": "4f1c…",
+  "name": "dev",
+  "image": "ubuntu:24.04",
+  "status": "running",
+  "createdAt": "2026-12-09T10:30:00Z"
+}
+```
+
+`status` is `running` or `stopped`; Docker's `exited` and `created` states are
+reported as `stopped`, and any other state (e.g. `restarting`, `dead`) is passed
+through as is. `createdAt` is RFC 3339 in UTC, with a `Z` or offset.
+
+| Route | Success | Errors |
+|---|---|---|
+| `GET /api/containers` | `200` `{"containers": [<container>…]}` | |
+| `POST /api/containers` | `201` `<container>` | `400` invalid name, `409` name in use |
+| `POST /api/containers/{id}/pause` | `204` | `404` unknown or unmanaged id |
+| `POST /api/containers/{id}/resume` | `204` | `404` |
+| `DELETE /api/containers/{id}` | `204` | `404` |
+
 ### Authentication
 
 - Credentials compared in constant time; login attempts are rate limited.
