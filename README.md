@@ -14,7 +14,11 @@ and start it with one `docker compose up`.
 > it root on the host. Anyone who can log in to Termote controls the server.
 > Read [Security](#security) before you expose it to the internet.
 
-<!-- Screenshots: added once the terminal page (#15) lands. -->
+## Screenshots
+
+| Login | Containers | Terminal |
+| --- | --- | --- |
+| [![Login page](docs/images/login.png)](docs/images/login.png) | [![Containers list](docs/images/containers.png)](docs/images/containers.png) | [![Terminal in the browser](docs/images/terminal.png)](docs/images/terminal.png) |
 
 ## Requirements
 
