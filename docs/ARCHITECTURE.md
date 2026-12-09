@@ -75,18 +75,44 @@ TERMOTE_DEV_CORS_ORIGIN=           # e.g. http://localhost:3000 (localhost only)
 | POST | `/api/auth/login` | `{username, password}` → sets session cookie |
 | POST | `/api/auth/logout` | Clears the session |
 | GET | `/api/auth/me` | Used at app start to restore the session |
-| GET | `/api/containers` | Managed containers only → `[container]` |
-| POST | `/api/containers` | `{name, image?}` → pulls the image if missing, creates and starts → `201 container`, `409` on name conflict |
-| POST | `/api/containers/{id}/pause` | `docker stop` → `container` |
-| POST | `/api/containers/{id}/resume` | `docker start` → `container` |
-| DELETE | `/api/containers/{id}` | Force remove → `204` |
+| GET | `/api/containers` | Managed containers only |
+| POST | `/api/containers` | `{name, image?}` → pulls the image if missing, creates and starts |
+| POST | `/api/containers/{id}/pause` | `docker stop` |
+| POST | `/api/containers/{id}/resume` | `docker start` (or unpause, if frozen with `docker pause`) |
+| DELETE | `/api/containers/{id}` | Force remove, with anonymous volumes |
 | GET (WS) | `/api/containers/{id}/terminal` | Interactive shell |
 
-A `container` is `{id, name, image, status, created}`: `status` is `running`,
-`stopped` (created or exited), or Docker's state otherwise (`paused`,
-`restarting`, ...); `created` is an RFC 3339 timestamp. `{id}` accepts an ID,
-ID prefix or name. Containers without the `termote.managed=true` label answer
-`404` on every route. Errors are `{"error": "..."}`.
+### Containers payloads
+
+All bodies are JSON; errors are `{"error": "<message>"}`.
+
+A container is serialized as:
+
+```json
+{
+  "id": "4f1c…",
+  "name": "dev",
+  "image": "ubuntu:24.04",
+  "status": "running",
+  "createdAt": "2026-12-09T10:30:00Z"
+}
+```
+
+`status` is `running` or `stopped`; Docker's `exited` and `created` states are
+reported as `stopped`, and any other state (e.g. `restarting`, `dead`) is passed
+through as is. `createdAt` is RFC 3339 in UTC, with a `Z` or offset.
+
+`{id}` accepts a container ID, an unambiguous ID prefix or a name. A container
+without the `termote.managed=true` label answers `404` on every route, exactly
+like one that does not exist.
+
+| Route | Success | Errors |
+|---|---|---|
+| `GET /api/containers` | `200` `{"containers": [<container>…]}` | |
+| `POST /api/containers` | `201` `<container>` | `400` invalid name or image, `409` name in use, `502` image pull or start failed |
+| `POST /api/containers/{id}/pause` | `204` | `404` unknown or unmanaged id |
+| `POST /api/containers/{id}/resume` | `204` | `404` |
+| `DELETE /api/containers/{id}` | `204` | `404` |
 
 ### Authentication
 

@@ -451,13 +451,17 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := svc.Pause(t.Context(), c.ID)
-	if err != nil || got.Status != StatusStopped {
-		t.Fatalf("Pause() = %+v, %v", got, err)
+	if err := svc.Pause(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
 	}
-	got, err = svc.Resume(t.Context(), "dev") // by name
-	if err != nil || got.Status != StatusRunning {
-		t.Fatalf("Resume() = %+v, %v", got, err)
+	if got, err := svc.Get(t.Context(), c.ID); err != nil || got.Status != StatusStopped {
+		t.Fatalf("after Pause: %+v, %v", got, err)
+	}
+	if err := svc.Resume(t.Context(), "dev"); err != nil { // by name
+		t.Fatal(err)
+	}
+	if got, err := svc.Get(t.Context(), c.ID); err != nil || got.Status != StatusRunning {
+		t.Fatalf("after Resume: %+v, %v", got, err)
 	}
 	if err := svc.Remove(t.Context(), c.ID); err != nil {
 		t.Fatal(err)
@@ -465,7 +469,7 @@ func TestLifecycle(t *testing.T) {
 	if len(f.containers) != 0 {
 		t.Fatal("container not removed")
 	}
-	if _, err := svc.Pause(t.Context(), c.ID); !errors.Is(err, ErrNotFound) {
+	if err := svc.Pause(t.Context(), c.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Pause() after remove = %v, want ErrNotFound", err)
 	}
 }
@@ -475,9 +479,11 @@ func TestResumeUnpausesFrozenContainer(t *testing.T) {
 	f.add("aaa", "dev", "alpine", managed, container.StatePaused)
 	f.containers["aaa"].State.Paused = true
 
-	got, err := newService(f).Resume(t.Context(), "aaa")
-	if err != nil || got.Status != StatusRunning {
-		t.Fatalf("Resume() = %+v, %v", got, err)
+	if err := newService(f).Resume(t.Context(), "aaa"); err != nil {
+		t.Fatal(err)
+	}
+	if f.containers["aaa"].State.Status != container.StateRunning {
+		t.Fatal("container not running after Resume")
 	}
 	if slices.Contains(f.calls, "start aaa") || !slices.Contains(f.calls, "unpause aaa") {
 		t.Fatalf("calls = %q, want unpause and no start", f.calls)
@@ -493,10 +499,10 @@ func TestActionsRefuseUnmanaged(t *testing.T) {
 
 	for _, id := range []string{"foreign", "db", "spoof", "noconfig", "missing", "ambiguous", "../x", "a/b", ""} {
 		f.calls = nil
-		if _, err := svc.Pause(t.Context(), id); !errors.Is(err, ErrNotFound) {
+		if err := svc.Pause(t.Context(), id); !errors.Is(err, ErrNotFound) {
 			t.Errorf("Pause(%q) = %v, want ErrNotFound", id, err)
 		}
-		if _, err := svc.Resume(t.Context(), id); !errors.Is(err, ErrNotFound) {
+		if err := svc.Resume(t.Context(), id); !errors.Is(err, ErrNotFound) {
 			t.Errorf("Resume(%q) = %v, want ErrNotFound", id, err)
 		}
 		if err := svc.Remove(t.Context(), id); !errors.Is(err, ErrNotFound) {

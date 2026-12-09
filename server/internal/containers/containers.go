@@ -73,7 +73,7 @@ type Container struct {
 	Name    string    `json:"name"`
 	Image   string    `json:"image"`
 	Status  string    `json:"status"`
-	Created time.Time `json:"created"`
+	Created time.Time `json:"createdAt"`
 }
 
 // Options configures the Service.
@@ -241,35 +241,35 @@ func (s *Service) discard(ctx context.Context, id string) {
 }
 
 // Pause stops the managed container identified by id. Its filesystem is kept.
-func (s *Service) Pause(ctx context.Context, id string) (Container, error) {
+func (s *Service) Pause(ctx context.Context, id string) error {
 	info, err := s.inspectManaged(ctx, id)
 	if err != nil {
-		return Container{}, err
+		return err
 	}
 	if _, err := s.docker.ContainerStop(ctx, info.ID, client.ContainerStopOptions{}); err != nil {
-		return Container{}, s.wrap("stop container", err)
+		return s.wrap("stop container", err)
 	}
-	return s.Get(ctx, info.ID)
+	return nil
 }
 
 // Resume starts the managed container identified by id. A container frozen
 // with `docker pause` outside Termote is unpaused instead, since Docker
 // refuses to start it.
-func (s *Service) Resume(ctx context.Context, id string) (Container, error) {
+func (s *Service) Resume(ctx context.Context, id string) error {
 	info, err := s.inspectManaged(ctx, id)
 	if err != nil {
-		return Container{}, err
+		return err
 	}
 	if info.State != nil && info.State.Paused {
 		if _, err := s.docker.ContainerUnpause(ctx, info.ID, client.ContainerUnpauseOptions{}); err != nil {
-			return Container{}, s.wrap("unpause container", err)
+			return s.wrap("unpause container", err)
 		}
-		return s.Get(ctx, info.ID)
+		return nil
 	}
 	if _, err := s.docker.ContainerStart(ctx, info.ID, client.ContainerStartOptions{}); err != nil {
-		return Container{}, s.wrap("start container", err)
+		return s.wrap("start container", err)
 	}
-	return s.Get(ctx, info.ID)
+	return nil
 }
 
 // Remove force-removes the managed container identified by id.

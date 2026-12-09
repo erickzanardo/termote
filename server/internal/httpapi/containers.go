@@ -16,8 +16,8 @@ import (
 type ContainerService interface {
 	List(ctx context.Context) ([]containers.Container, error)
 	Create(ctx context.Context, name, image string) (containers.Container, error)
-	Pause(ctx context.Context, id string) (containers.Container, error)
-	Resume(ctx context.Context, id string) (containers.Container, error)
+	Pause(ctx context.Context, id string) error
+	Resume(ctx context.Context, id string) error
 	Remove(ctx context.Context, id string) error
 }
 
@@ -44,7 +44,14 @@ func (h containerHandlers) list(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	if list == nil {
+		list = []containers.Container{} // encode as [], not null
+	}
+	writeJSON(w, http.StatusOK, listResponse{Containers: list})
+}
+
+type listResponse struct {
+	Containers []containers.Container `json:"containers"`
 }
 
 type createContainerRequest struct {
@@ -81,17 +88,13 @@ func (h containerHandlers) resume(w http.ResponseWriter, r *http.Request) {
 	h.action(w, r, h.svc.Resume)
 }
 
-func (h containerHandlers) action(w http.ResponseWriter, r *http.Request, fn func(context.Context, string) (containers.Container, error)) {
-	c, err := fn(r.Context(), r.PathValue("id"))
-	if err != nil {
-		h.fail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, c)
+func (h containerHandlers) remove(w http.ResponseWriter, r *http.Request) {
+	h.action(w, r, h.svc.Remove)
 }
 
-func (h containerHandlers) remove(w http.ResponseWriter, r *http.Request) {
-	if err := h.svc.Remove(r.Context(), r.PathValue("id")); err != nil {
+// action runs fn on the container named in the path and answers 204.
+func (h containerHandlers) action(w http.ResponseWriter, r *http.Request, fn func(context.Context, string) error) {
+	if err := fn(r.Context(), r.PathValue("id")); err != nil {
 		h.fail(w, err)
 		return
 	}

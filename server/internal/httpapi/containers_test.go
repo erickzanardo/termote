@@ -40,14 +40,14 @@ func (f *fakeContainers) Create(_ context.Context, name, image string) (containe
 	return sample, f.err
 }
 
-func (f *fakeContainers) Pause(_ context.Context, id string) (containers.Container, error) {
+func (f *fakeContainers) Pause(_ context.Context, id string) error {
 	f.gotID, f.gotAction = id, "pause"
-	return sample, f.err
+	return f.err
 }
 
-func (f *fakeContainers) Resume(_ context.Context, id string) (containers.Container, error) {
+func (f *fakeContainers) Resume(_ context.Context, id string) error {
 	f.gotID, f.gotAction = id, "resume"
-	return sample, f.err
+	return f.err
 }
 
 func (f *fakeContainers) Remove(_ context.Context, id string) error {
@@ -94,9 +94,17 @@ func TestContainersList(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
-	want := `[{"id":"abc","name":"dev","image":"ubuntu:24.04","status":"running","created":"2026-01-02T03:04:05Z"}]`
+	want := `{"containers":[{"id":"abc","name":"dev","image":"ubuntu:24.04","status":"running","createdAt":"2026-01-02T03:04:05Z"}]}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Fatalf("body = %s, want %s", got, want)
+	}
+}
+
+func TestContainersListEmpty(t *testing.T) {
+	h := newContainersRouter(&fakeContainers{})
+	rec := doReq(t, h, authed(t, http.MethodGet, "/api/containers", loginCookie(t, h)))
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != `{"containers":[]}` {
+		t.Fatalf("status = %d, body = %s", rec.Code, got)
 	}
 }
 
@@ -172,8 +180,8 @@ func TestContainersActions(t *testing.T) {
 		method, path, action string
 		status               int
 	}{
-		{http.MethodPost, "/api/containers/abc/pause", "pause", http.StatusOK},
-		{http.MethodPost, "/api/containers/abc/resume", "resume", http.StatusOK},
+		{http.MethodPost, "/api/containers/abc/pause", "pause", http.StatusNoContent},
+		{http.MethodPost, "/api/containers/abc/resume", "resume", http.StatusNoContent},
 		{http.MethodDelete, "/api/containers/abc", "remove", http.StatusNoContent},
 	} {
 		svc := &fakeContainers{}
