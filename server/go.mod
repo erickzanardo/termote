@@ -3,6 +3,7 @@ module github.com/erickzanardo/termote/server
 go 1.24
 
 require (
+	github.com/coder/websocket v1.8.13
 	github.com/containerd/errdefs v1.0.0
 	github.com/distribution/reference v0.6.0
 	github.com/moby/moby/api v1.57.0

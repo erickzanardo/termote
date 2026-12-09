@@ -16,6 +16,7 @@ import (
 	"github.com/erickzanardo/termote/server/internal/config"
 	"github.com/erickzanardo/termote/server/internal/containers"
 	"github.com/erickzanardo/termote/server/internal/httpapi"
+	"github.com/erickzanardo/termote/server/internal/terminal"
 	"github.com/moby/moby/client"
 )
 
@@ -71,6 +72,8 @@ func run(logger *slog.Logger) error {
 		Logger:       logger,
 	})
 
+	terminals := terminal.New(terminal.Options{Docker: docker, Logger: logger})
+
 	srv := &http.Server{
 		Addr: cfg.ListenAddr,
 		Handler: httpapi.NewRouter(httpapi.Options{
@@ -78,11 +81,16 @@ func run(logger *slog.Logger) error {
 			Static:        os.DirFS(cfg.StaticDir),
 			Auth:          authSvc,
 			Containers:    containerSvc,
+			Terminals:     terminals,
 			DevCORSOrigin: cfg.DevCORSOrigin,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
+
+	// Shutdown does not close hijacked connections such as terminal
+	// WebSockets: close them as soon as shutdown starts.
+	srv.RegisterOnShutdown(terminals.CloseAll)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -102,8 +110,14 @@ func run(logger *slog.Logger) error {
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("graceful shutdown: %w", err)
+	shutdownErr := srv.Shutdown(shutdownCtx)
+	// Wait for terminal sessions to hang up their shells before the Docker
+	// client is closed.
+	if err := terminals.Wait(shutdownCtx); err != nil {
+		logger.Warn("terminal sessions still open at shutdown", slog.Any("error", err))
+	}
+	if shutdownErr != nil {
+		return fmt.Errorf("graceful shutdown: %w", shutdownErr)
 	}
 	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

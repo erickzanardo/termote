@@ -15,6 +15,7 @@ import (
 // *containers.Service implements it.
 type ContainerService interface {
 	List(ctx context.Context) ([]containers.Container, error)
+	Get(ctx context.Context, id string) (containers.Container, error)
 	Create(ctx context.Context, name, image string) (containers.Container, error)
 	Pause(ctx context.Context, id string) error
 	Resume(ctx context.Context, id string) error

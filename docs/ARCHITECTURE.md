@@ -132,11 +132,20 @@ like one that does not exist.
    falling back to `/bin/sh`.
 2. Attach to the exec (hijacked bidirectional stream).
 3. Pump bytes between the stream and the WebSocket.
-4. Protocol:
+4. Protocol (`GET /api/containers/{id}/terminal`, optional `?cols=&rows=` for
+   the initial size):
    - **Binary frames**: raw terminal I/O.
    - **Text frames**: JSON control messages, e.g.
-     `{"type":"resize","cols":120,"rows":40}` → exec resize.
-5. Closing the socket ends the shell. In the MVP each "open" starts a new session.
+     `{"type":"resize","cols":120,"rows":40}` → exec resize. Unknown types are
+     ignored. When the shell exits the server sends
+     `{"type":"exit","code":N}`.
+   - **Close codes**: 1000 shell exited, 1001 server shutting down, 1007
+     malformed control message, 1011 stream to the shell failed.
+   - The server pings every 30s so idle sessions survive proxies.
+5. Closing the socket ends the shell. Docker does not end an exec when its
+   attach stream closes, so the shell prints its PID first and the server
+   sends it `SIGHUP` on close, like a terminal hangup (`nohup` jobs survive).
+   In the MVP each "open" starts a new session.
 
 ### Container creation
 
