@@ -42,8 +42,11 @@ GoRouter createAppRouter({
         routes: [
           GoRoute(
             path: TerminalPage.path,
-            builder: (context, state) =>
-                TerminalPage(containerId: state.pathParameters['id']!),
+            builder: (context, state) => TerminalPage(
+              containerId: state.pathParameters['id']!,
+              containerName:
+                  state.uri.queryParameters[TerminalPage.nameParameter],
+            ),
           ),
         ],
       ),

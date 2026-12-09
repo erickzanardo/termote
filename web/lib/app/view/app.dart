@@ -3,6 +3,8 @@ import 'package:containers_repository/containers_repository.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:terminal_repository/terminal_repository.dart';
 import 'package:termote/app/bloc/app_bloc.dart';
 import 'package:termote/app/router/app_router.dart';
 import 'package:termote/app/theme/app_theme.dart';
@@ -13,11 +15,17 @@ class App extends StatelessWidget {
   const new({
     required this.authenticationRepository,
     required this.containersRepository,
+    required this.terminalRepository,
+    required this.preferences,
     super.key,
   });
 
   final AuthenticationRepository authenticationRepository;
   final ContainersRepository containersRepository;
+  final TerminalRepository terminalRepository;
+
+  /// Where user settings are kept, in the browser's local storage.
+  final SharedPreferencesAsync preferences;
 
   @override
   Widget build(BuildContext context) {
@@ -25,6 +33,8 @@ class App extends StatelessWidget {
       providers: [
         RepositoryProvider.value(value: authenticationRepository),
         RepositoryProvider.value(value: containersRepository),
+        RepositoryProvider.value(value: terminalRepository),
+        RepositoryProvider.value(value: preferences),
       ],
       child: BlocProvider(
         create: (_) =>

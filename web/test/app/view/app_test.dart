@@ -37,6 +37,8 @@ void main() {
         App(
           authenticationRepository: authenticationRepository,
           containersRepository: containersRepository,
+          terminalRepository: MockTerminalRepository(),
+          preferences: MockSharedPreferencesAsync(),
         ),
       );
       await tester.pump();
@@ -50,6 +52,8 @@ void main() {
         App(
           authenticationRepository: authenticationRepository,
           containersRepository: containersRepository,
+          terminalRepository: MockTerminalRepository(),
+          preferences: MockSharedPreferencesAsync(),
         ),
       );
       await tester.pump();
@@ -65,6 +69,8 @@ void main() {
         App(
           authenticationRepository: authenticationRepository,
           containersRepository: containersRepository,
+          terminalRepository: MockTerminalRepository(),
+          preferences: MockSharedPreferencesAsync(),
         ),
       );
       await tester.pump();

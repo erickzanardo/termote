@@ -6,6 +6,8 @@ on:
       - "web/**"
       - "!web/packages/**"
       - "web/packages/authentication_repository/**"
+      - "web/packages/containers_repository/**"
+      - "web/packages/terminal_repository/**"
       - "web/packages/termote_api_client/**"
       - ".github/workflows/web.yml"
   push:
@@ -15,6 +17,8 @@ on:
       - "web/**"
       - "!web/packages/**"
       - "web/packages/authentication_repository/**"
+      - "web/packages/containers_repository/**"
+      - "web/packages/terminal_repository/**"
       - "web/packages/termote_api_client/**"
       - ".github/workflows/web.yml"
 

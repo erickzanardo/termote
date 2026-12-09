@@ -12,15 +12,6 @@
     "@homePageTitle": {
         "description": "Title of the home page"
     },
-    "terminalPageTitle": "Terminal: {containerId}",
-    "@terminalPageTitle": {
-        "description": "Title of the terminal page",
-        "placeholders": {
-            "containerId": {
-                "type": "String"
-            }
-        }
-    },
     "logoutButtonTooltip": "Log out",
     "@logoutButtonTooltip": {
         "description": "Tooltip of the button that signs the user out"
@@ -199,5 +190,50 @@
     "createContainerInvalidError": "The server rejected the name or image.",
     "@createContainerInvalidError": {
         "description": "Shown when the server rejects the request without giving a reason"
+    },
+    "terminalPageTitle": "Terminal: {name}",
+    "@terminalPageTitle": {
+        "description": "Title of the terminal page, with the container name",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "terminalBackTooltip": "Back to containers",
+    "@terminalBackTooltip": {
+        "description": "Tooltip of the button that goes back to the home page"
+    },
+    "terminalReconnectTooltip": "Reconnect",
+    "@terminalReconnectTooltip": {
+        "description": "Tooltip of the app bar button that opens a new shell"
+    },
+    "terminalReconnectButton": "Reconnect",
+    "@terminalReconnectButton": {
+        "description": "Label of the banner button that opens a new shell"
+    },
+    "terminalConnectingLabel": "Connecting to the container",
+    "@terminalConnectingLabel": {
+        "description": "Accessibility label of the progress indicator while the shell opens"
+    },
+    "terminalSessionEndedMessage": "The session ended.",
+    "@terminalSessionEndedMessage": {
+        "description": "Shown when the shell exits"
+    },
+    "terminalConnectionLostMessage": "The connection to the container was lost.",
+    "@terminalConnectionLostMessage": {
+        "description": "Shown when the terminal connection drops"
+    },
+    "terminalConnectionErrorMessage": "Could not open a terminal. Check that the container is running.",
+    "@terminalConnectionErrorMessage": {
+        "description": "Shown when the shell cannot be opened"
+    },
+    "terminalMenuTooltip": "Terminal settings",
+    "@terminalMenuTooltip": {
+        "description": "Tooltip of the terminal overflow menu"
+    },
+    "terminalOptionAsMetaLabel": "Use Option as Meta",
+    "@terminalOptionAsMetaLabel": {
+        "description": "Menu item that makes the macOS Option key act as Meta"
     }
 }

@@ -7,6 +7,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:terminal_repository/terminal_repository.dart';
 import 'package:termote/app/app.dart';
 import 'package:termote/home/home.dart';
 import 'package:termote/l10n/l10n.dart';
@@ -155,6 +157,17 @@ void main() {
       });
       final containersRepository = MockContainersRepository();
       when(containersRepository.listContainers).thenAnswer((_) async => []);
+      final terminalRepository = MockTerminalRepository();
+      when(
+        () => terminalRepository.openSession(
+          any(),
+          cols: any(named: 'cols'),
+          rows: any(named: 'rows'),
+        ),
+        // Settles without the endless connecting progress indicator.
+      ).thenThrow(const TerminalConnectionFailure('refused'));
+      final preferences = MockSharedPreferencesAsync();
+      when(() => preferences.getBool(any())).thenAnswer((_) async => null);
       await tester.pumpWidget(
         MultiRepositoryProvider(
           providers: [
@@ -163,6 +176,12 @@ void main() {
             ),
             RepositoryProvider<ContainersRepository>.value(
               value: containersRepository,
+            ),
+            RepositoryProvider<TerminalRepository>.value(
+              value: terminalRepository,
+            ),
+            RepositoryProvider<SharedPreferencesAsync>.value(
+              value: preferences,
             ),
           ],
           child: BlocProvider<AppBloc>.value(
@@ -208,7 +227,7 @@ void main() {
     ) async {
       await pumpRouter(
         tester,
-        initialLocation: TerminalPage.location('abc123'),
+        initialLocation: TerminalPage.location('abc123', name: 'alpha'),
       );
       expect(find.byType(SplashPage), findsOneWidget);
 
@@ -218,6 +237,7 @@ void main() {
       await emit(tester, AuthStatus.authenticated);
       final page = tester.widget<TerminalPage>(find.byType(TerminalPage));
       expect(page.containerId, equals('abc123'));
+      expect(page.containerName, equals('alpha'));
     });
   });
 }

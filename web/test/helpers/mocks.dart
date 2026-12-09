@@ -1,6 +1,7 @@
 import 'package:bloc_test/bloc_test.dart';
 import 'package:containers_repository/containers_repository.dart';
 import 'package:termote/home/home.dart';
+import 'package:termote/terminal/terminal.dart';
 
 class MockContainersBloc extends MockBloc<ContainersEvent, ContainersState>
     implements ContainersBloc;
@@ -20,3 +21,9 @@ Container testContainer({
   status: status,
   createdAt: DateTime(2026, 12, 9, 12),
 );
+
+class MockTerminalBloc extends MockBloc<TerminalEvent, TerminalState>
+    implements TerminalBloc;
+
+class MockTerminalSettingsCubit extends MockCubit<TerminalSettingsState>
+    implements TerminalSettingsCubit;

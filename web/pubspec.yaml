@@ -23,8 +23,18 @@ dependencies:
   http: ^1.6.0
   intl: ^0.20.2
   material_ui: ^1.1.1
+  shared_preferences: ^2.5.6
+  terminal_repository:
+    path: packages/terminal_repository
   termote_api_client:
     path: packages/termote_api_client
+  xterm: ^4.0.0
+
+dependency_overrides:
+  # xterm 4.0.0 (last release Feb 2024) still pins equatable ^2.0.3, which
+  # conflicts with equatable ^3 used here. It only uses the Equatable base
+  # class, whose API is unchanged in 3.x.
+  equatable: ^3.0.0
 
 dev_dependencies:
   bloc_lint: ^0.4.2
@@ -38,3 +48,11 @@ dev_dependencies:
 flutter:
   generate: true
   uses-material-design: true
+  fonts:
+    # JetBrains Mono, under the SIL Open Font License (assets/fonts/OFL.txt).
+    # Flutter web has no system monospace font to fall back to.
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+        - asset: assets/fonts/JetBrainsMono-Bold.ttf
+          weight: 700

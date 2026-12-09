@@ -95,7 +95,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('containerTile_open_iconButton')));
 
-      verify(() => goRouter.go('/containers/a1/terminal')).called(1);
+      verify(() => goRouter.go('/containers/a1/terminal?name=alpha')).called(1);
     });
 
     testWidgets('cannot open a container that is not running', (tester) async {

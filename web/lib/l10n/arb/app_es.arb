@@ -3,7 +3,6 @@
     "appTitle": "Termote",
     "loginPageTitle": "Iniciar sesión",
     "homePageTitle": "Contenedores",
-    "terminalPageTitle": "Terminal: {containerId}",
     "logoutButtonTooltip": "Cerrar sesión",
     "loginUsernameLabel": "Usuario",
     "loginPasswordLabel": "Contraseña",
@@ -44,5 +43,15 @@
     "createContainerSubmitButton": "Crear",
     "createContainerInProgressLabel": "Creando contenedor",
     "createContainerConflictError": "Ya existe un contenedor con este nombre.",
-    "createContainerInvalidError": "El servidor rechazó el nombre o la imagen."
+    "createContainerInvalidError": "El servidor rechazó el nombre o la imagen.",
+    "terminalPageTitle": "Terminal: {name}",
+    "terminalBackTooltip": "Volver a los contenedores",
+    "terminalReconnectTooltip": "Reconectar",
+    "terminalReconnectButton": "Reconectar",
+    "terminalConnectingLabel": "Conectando con el contenedor",
+    "terminalSessionEndedMessage": "La sesión terminó.",
+    "terminalConnectionLostMessage": "Se perdió la conexión con el contenedor.",
+    "terminalConnectionErrorMessage": "No se pudo abrir una terminal. Comprueba que el contenedor esté en ejecución.",
+    "terminalMenuTooltip": "Ajustes de la terminal",
+    "terminalOptionAsMetaLabel": "Usar Opción como Meta"
 }
