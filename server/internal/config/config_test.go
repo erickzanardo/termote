@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,7 @@ func TestLoadFromAllValues(t *testing.T) {
 func TestLoadFromReportsAllErrors(t *testing.T) {
 	_, err := LoadFrom(lookupFrom(map[string]string{
 		EnvUsername:        "   ",
+		EnvDefaultImage:    "Ubuntu:24.04",
 		EnvContainerMemory: "lots",
 		EnvContainerCPUs:   "-1",
 		EnvSessionTTL:      "forever",
@@ -83,11 +85,37 @@ func TestLoadFromReportsAllErrors(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 	for _, want := range []string{
-		EnvUsername, EnvPassword, EnvContainerMemory, EnvContainerCPUs,
+		EnvUsername, EnvPassword, EnvDefaultImage, EnvContainerMemory, EnvContainerCPUs,
 		EnvSessionTTL, EnvCookieInsecure, EnvTrustProxy, EnvDevCORSOrigin,
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
+		}
+	}
+}
+
+func TestLoadFromRejectsLimitsBelowDockerMinimum(t *testing.T) {
+	base := map[string]string{EnvUsername: "admin", EnvPassword: "pw"}
+	for _, tc := range []struct{ key, value string }{
+		{EnvContainerMemory, "1m"},
+		{EnvContainerMemory, "4096"},
+		{EnvContainerCPUs, "0.001"},
+	} {
+		env := maps.Clone(base)
+		env[tc.key] = tc.value
+		_, err := LoadFrom(lookupFrom(env))
+		if err == nil || !strings.Contains(err.Error(), "minimum") {
+			t.Errorf("%s=%s: error = %v, want minimum error", tc.key, tc.value, err)
+		}
+	}
+	for _, tc := range []struct{ key, value string }{
+		{EnvContainerMemory, "6m"},
+		{EnvContainerCPUs, "0.01"},
+	} {
+		env := maps.Clone(base)
+		env[tc.key] = tc.value
+		if _, err := LoadFrom(lookupFrom(env)); err != nil {
+			t.Errorf("%s=%s: unexpected error %v", tc.key, tc.value, err)
 		}
 	}
 }

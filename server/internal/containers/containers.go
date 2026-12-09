@@ -44,6 +44,9 @@ var (
 	// ErrImagePull wraps failures to pull a missing image (unknown image,
 	// registry unreachable, authentication required...).
 	ErrImagePull = errors.New("pull image")
+	// ErrStart wraps failures to start a newly created container, most often
+	// because the image has no sleep binary.
+	ErrStart = errors.New("start container")
 )
 
 // Docker is the subset of the Docker client the Service uses. *client.Client
@@ -54,6 +57,7 @@ type Docker interface {
 	ContainerCreate(ctx context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error)
 	ContainerStart(ctx context.Context, containerID string, options client.ContainerStartOptions) (client.ContainerStartResult, error)
 	ContainerStop(ctx context.Context, containerID string, options client.ContainerStopOptions) (client.ContainerStopResult, error)
+	ContainerUnpause(ctx context.Context, containerID string, options client.ContainerUnpauseOptions) (client.ContainerUnpauseResult, error)
 	ContainerRemove(ctx context.Context, containerID string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
 	ImageInspect(ctx context.Context, imageID string, inspectOpts ...client.ImageInspectOption) (client.ImageInspectResult, error)
 	ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error)
@@ -183,9 +187,12 @@ func (s *Service) Create(ctx context.Context, name, image string) (Container, er
 	created, err := s.docker.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: name,
 		Config: &container.Config{
-			Image:  image,
-			Cmd:    []string{"sleep", "infinity"},
-			Labels: map[string]string{ManagedLabel: "true"},
+			Image: image,
+			// Override the entrypoint, not just the command: with only Cmd
+			// set, an image's ENTRYPOINT would get "sleep infinity" as
+			// arguments. Setting it also drops the image's CMD.
+			Entrypoint: []string{"sleep", "infinity"},
+			Labels:     map[string]string{ManagedLabel: "true"},
 		},
 		HostConfig: &container.HostConfig{
 			Init:        &init,
@@ -204,18 +211,33 @@ func (s *Service) Create(ctx context.Context, name, image string) (Container, er
 	}
 
 	if _, err := s.docker.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
-		// Don't leave a half-created container behind. Use a fresh context:
-		// the request's may be what failed.
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		if _, rmErr := s.docker.ContainerRemove(cleanupCtx, created.ID, client.ContainerRemoveOptions{Force: true}); rmErr != nil {
-			s.logger.Error("remove container after failed start", slog.String("id", created.ID), slog.Any("error", rmErr))
-		}
-		return Container{}, fmt.Errorf("start container: %w", err)
+		s.discard(ctx, created.ID)
+		return Container{}, fmt.Errorf("%w: %w", ErrStart, err)
+	}
+
+	c, err := s.Get(ctx, created.ID)
+	if err != nil {
+		return Container{}, err
+	}
+	// With Init, Docker's init process starts even when the image has no
+	// sleep binary, then exits at once. Catch that (best effort: it is
+	// usually already visible) instead of reporting a dead container.
+	if c.Status != StatusRunning {
+		s.discard(ctx, created.ID)
+		return Container{}, fmt.Errorf("%w: container is %s right after start", ErrStart, c.Status)
 	}
 	s.logger.Info("container created", slog.String("id", created.ID), slog.String("name", name), slog.String("image", image))
+	return c, nil
+}
 
-	return s.Get(ctx, created.ID)
+// discard removes a container that failed to start, so it is not left behind.
+// It uses a fresh context: the request's may be what failed.
+func (s *Service) discard(ctx context.Context, id string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if _, err := s.docker.ContainerRemove(ctx, id, removeOptions); err != nil {
+		s.logger.Error("remove container after failed start", slog.String("id", id), slog.Any("error", err))
+	}
 }
 
 // Pause stops the managed container identified by id. Its filesystem is kept.
@@ -230,11 +252,19 @@ func (s *Service) Pause(ctx context.Context, id string) (Container, error) {
 	return s.Get(ctx, info.ID)
 }
 
-// Resume starts the managed container identified by id.
+// Resume starts the managed container identified by id. A container frozen
+// with `docker pause` outside Termote is unpaused instead, since Docker
+// refuses to start it.
 func (s *Service) Resume(ctx context.Context, id string) (Container, error) {
 	info, err := s.inspectManaged(ctx, id)
 	if err != nil {
 		return Container{}, err
+	}
+	if info.State != nil && info.State.Paused {
+		if _, err := s.docker.ContainerUnpause(ctx, info.ID, client.ContainerUnpauseOptions{}); err != nil {
+			return Container{}, s.wrap("unpause container", err)
+		}
+		return s.Get(ctx, info.ID)
 	}
 	if _, err := s.docker.ContainerStart(ctx, info.ID, client.ContainerStartOptions{}); err != nil {
 		return Container{}, s.wrap("start container", err)
@@ -248,12 +278,17 @@ func (s *Service) Remove(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.docker.ContainerRemove(ctx, info.ID, client.ContainerRemoveOptions{Force: true}); err != nil {
+	if _, err := s.docker.ContainerRemove(ctx, info.ID, removeOptions); err != nil {
 		return s.wrap("remove container", err)
 	}
 	s.logger.Info("container removed", slog.String("id", info.ID))
 	return nil
 }
+
+// removeOptions force-removes a container along with its anonymous volumes
+// (from the image's VOLUME directives), which nothing could clean up later.
+// Named volumes are kept.
+var removeOptions = client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}
 
 // inspectManaged inspects id and returns ErrNotFound unless it is a container
 // carrying the managed label.
@@ -263,6 +298,12 @@ func (s *Service) inspectManaged(ctx context.Context, id string) (container.Insp
 	}
 	res, err := s.docker.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
+		// An ID prefix matching several containers is rejected as ambiguous.
+		// Answer 404 like any other miss, without revealing that unmanaged
+		// containers share the prefix.
+		if cerrdefs.IsInvalidArgument(err) {
+			return container.InspectResponse{}, ErrNotFound
+		}
 		return container.InspectResponse{}, s.wrap("inspect container", err)
 	}
 	info := res.Container

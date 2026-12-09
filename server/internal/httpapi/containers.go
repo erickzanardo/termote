@@ -111,6 +111,9 @@ func (h containerHandlers) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, containers.ErrImagePull):
 		h.logger.Error("image pull failed", slog.Any("error", err))
 		writeError(w, http.StatusBadGateway, "could not pull image")
+	case errors.Is(err, containers.ErrStart):
+		h.logger.Error("container start failed", slog.Any("error", err))
+		writeError(w, http.StatusBadGateway, "container failed to start; the image must provide a sleep binary")
 	default:
 		h.logger.Error("docker operation failed", slog.Any("error", err))
 		writeError(w, http.StatusBadGateway, "docker operation failed")

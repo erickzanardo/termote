@@ -149,6 +149,7 @@ func TestContainersErrors(t *testing.T) {
 		{containers.ErrInvalidName, http.StatusBadRequest, containers.ErrInvalidName.Error()},
 		{containers.ErrInvalidImage, http.StatusBadRequest, containers.ErrInvalidImage.Error()},
 		{containers.ErrImagePull, http.StatusBadGateway, "could not pull image"},
+		{containers.ErrStart, http.StatusBadGateway, "container failed to start; the image must provide a sleep binary"},
 		{errors.New("secret /var/lib/docker detail"), http.StatusBadGateway, "docker operation failed"},
 	}
 	for _, tc := range cases {

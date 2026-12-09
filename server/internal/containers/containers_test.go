@@ -27,8 +27,11 @@ type fakeDocker struct {
 	calls      []string
 	nextID     int
 
-	pullErr      error
-	startErr     error
+	pullErr  error
+	startErr error
+	// exitOnStart makes started containers exit at once, like an image
+	// without sleep under Docker\'s init.
+	exitOnStart  bool
 	createErr    error
 	lastList     client.ContainerListOptions
 	lastCreate   client.ContainerCreateOptions
@@ -94,6 +97,9 @@ func (f *fakeDocker) ContainerInspect(_ context.Context, id string, _ client.Con
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("inspect " + id)
+	if id == "ambiguous" {
+		return client.ContainerInspectResult{}, cerrdefs.ErrInvalidArgument.WithMessage("multiple IDs found with provided prefix")
+	}
 	c := f.find(id)
 	if c == nil {
 		return client.ContainerInspectResult{}, cerrdefs.ErrNotFound
@@ -130,6 +136,9 @@ func (f *fakeDocker) ContainerStart(_ context.Context, id string, _ client.Conta
 		return client.ContainerStartResult{}, cerrdefs.ErrNotFound
 	}
 	c.State.Status = container.StateRunning
+	if f.exitOnStart {
+		c.State.Status = container.StateExited
+	}
 	return client.ContainerStartResult{}, nil
 }
 
@@ -145,11 +154,24 @@ func (f *fakeDocker) ContainerStop(_ context.Context, id string, _ client.Contai
 	return client.ContainerStopResult{}, nil
 }
 
+func (f *fakeDocker) ContainerUnpause(_ context.Context, id string, _ client.ContainerUnpauseOptions) (client.ContainerUnpauseResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("unpause " + id)
+	c := f.find(id)
+	if c == nil {
+		return client.ContainerUnpauseResult{}, cerrdefs.ErrNotFound
+	}
+	c.State.Paused = false
+	c.State.Status = container.StateRunning
+	return client.ContainerUnpauseResult{}, nil
+}
+
 func (f *fakeDocker) ContainerRemove(_ context.Context, id string, opts client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !opts.Force {
-		return client.ContainerRemoveResult{}, errors.New("fake: remove without force")
+	if !opts.Force || !opts.RemoveVolumes {
+		return client.ContainerRemoveResult{}, errors.New("fake: remove must force and remove volumes")
 	}
 	f.record("remove " + id)
 	c := f.find(id)
@@ -286,8 +308,8 @@ func TestCreate(t *testing.T) {
 	}
 
 	opts := f.lastCreate
-	if !slices.Equal(opts.Config.Cmd, []string{"sleep", "infinity"}) {
-		t.Fatalf("cmd = %q", opts.Config.Cmd)
+	if !slices.Equal(opts.Config.Entrypoint, []string{"sleep", "infinity"}) || len(opts.Config.Cmd) != 0 {
+		t.Fatalf("entrypoint = %q, cmd = %q; want entrypoint sleep infinity and no cmd", opts.Config.Entrypoint, opts.Config.Cmd)
 	}
 	if opts.Config.Labels[ManagedLabel] != "true" {
 		t.Fatal("container not labeled as managed")
@@ -392,8 +414,20 @@ func TestCreateStartFailureCleansUp(t *testing.T) {
 	f := newFake()
 	f.startErr = errors.New("cannot start")
 
-	if _, err := newService(f).Create(t.Context(), "dev", ""); err == nil {
-		t.Fatal("Create() succeeded despite start failure")
+	if _, err := newService(f).Create(t.Context(), "dev", ""); !errors.Is(err, ErrStart) {
+		t.Fatalf("Create() error = %v, want ErrStart", err)
+	}
+	if len(f.containers) != 0 {
+		t.Fatalf("containers left behind: %v", f.containers)
+	}
+}
+
+func TestCreateExitedRightAfterStart(t *testing.T) {
+	f := newFake()
+	f.exitOnStart = true
+
+	if _, err := newService(f).Create(t.Context(), "dev", ""); !errors.Is(err, ErrStart) {
+		t.Fatalf("Create() error = %v, want ErrStart", err)
 	}
 	if len(f.containers) != 0 {
 		t.Fatalf("containers left behind: %v", f.containers)
@@ -436,6 +470,20 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
+func TestResumeUnpausesFrozenContainer(t *testing.T) {
+	f := newFake()
+	f.add("aaa", "dev", "alpine", managed, container.StatePaused)
+	f.containers["aaa"].State.Paused = true
+
+	got, err := newService(f).Resume(t.Context(), "aaa")
+	if err != nil || got.Status != StatusRunning {
+		t.Fatalf("Resume() = %+v, %v", got, err)
+	}
+	if slices.Contains(f.calls, "start aaa") || !slices.Contains(f.calls, "unpause aaa") {
+		t.Fatalf("calls = %q, want unpause and no start", f.calls)
+	}
+}
+
 func TestActionsRefuseUnmanaged(t *testing.T) {
 	f := newFake()
 	f.add("foreign", "db", "postgres", nil, container.StateRunning)
@@ -443,7 +491,7 @@ func TestActionsRefuseUnmanaged(t *testing.T) {
 	f.containers["noconfig"] = &container.InspectResponse{ID: "noconfig", State: &container.State{Status: container.StateRunning}}
 	svc := newService(f)
 
-	for _, id := range []string{"foreign", "db", "spoof", "noconfig", "missing", "../x", "a/b", ""} {
+	for _, id := range []string{"foreign", "db", "spoof", "noconfig", "missing", "ambiguous", "../x", "a/b", ""} {
 		f.calls = nil
 		if _, err := svc.Pause(t.Context(), id); !errors.Is(err, ErrNotFound) {
 			t.Errorf("Pause(%q) = %v, want ErrNotFound", id, err)
