@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/erickzanardo/termote/server/internal/apierror"
 	"github.com/erickzanardo/termote/server/internal/auth"
 )
 
@@ -55,7 +56,7 @@ func NewRouter(opts Options) http.Handler {
 		}
 	}
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		apierror.Write(w, http.StatusNotFound, apierror.CodeNotFound, "not found")
 	})
 
 	// Public routes are registered with more specific patterns than "/api/",

@@ -27,8 +27,10 @@ type fakeDocker struct {
 	calls      []string
 	nextID     int
 
-	pullErr  error
-	startErr error
+	pullErr    error
+	pullReqErr error
+	onPull     func(context.Context)
+	startErr   error
 	// exitOnStart makes started containers exit at once, like an image
 	// without sleep under Docker\'s init.
 	exitOnStart  bool
@@ -192,10 +194,16 @@ func (f *fakeDocker) ImageInspect(_ context.Context, image string, _ ...client.I
 	return client.ImageInspectResult{}, nil
 }
 
-func (f *fakeDocker) ImagePull(_ context.Context, image string, _ client.ImagePullOptions) (client.ImagePullResponse, error) {
+func (f *fakeDocker) ImagePull(ctx context.Context, image string, _ client.ImagePullOptions) (client.ImagePullResponse, error) {
+	if f.onPull != nil {
+		f.onPull(ctx)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("pull " + image)
+	if f.pullReqErr != nil {
+		return nil, f.pullReqErr
+	}
 	if f.pullErr == nil {
 		f.images[image] = true
 	}
@@ -398,15 +406,58 @@ func TestCreateConflict(t *testing.T) {
 }
 
 func TestCreatePullFailure(t *testing.T) {
+	for _, tc := range []struct {
+		pullErr error
+		want    error
+	}{
+		{errors.New("registry unreachable"), ErrImagePull},
+		{cerrdefs.ErrNotFound.WithMessage("manifest unknown"), ErrImageNotFound},
+		{cerrdefs.ErrUnauthenticated, ErrImageNotFound},
+		{cerrdefs.ErrPermissionDenied, ErrImageNotFound},
+	} {
+		f := newFake()
+		f.pullErr = tc.pullErr
+
+		_, err := newService(f).Create(t.Context(), "dev", "nope:latest")
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("%v: error = %v, want %v", tc.pullErr, err, tc.want)
+		}
+		var ie *ImageError
+		if !errors.As(err, &ie) || ie.Image != "nope:latest" {
+			t.Fatalf("%v: error = %v, want *ImageError for nope:latest", tc.pullErr, err)
+		}
+		if !strings.Contains(err.Error(), `"nope:latest"`) {
+			t.Fatalf("error message %q does not name the image", err)
+		}
+		if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "create") }) {
+			t.Fatalf("%v: container created after failed pull", tc.pullErr)
+		}
+	}
+}
+
+func TestCreatePullRequestError(t *testing.T) {
 	f := newFake()
-	f.pullErr = errors.New("manifest unknown")
+	f.pullReqErr = cerrdefs.ErrNotFound
 
 	_, err := newService(f).Create(t.Context(), "dev", "nope:latest")
-	if !errors.Is(err, ErrImagePull) {
-		t.Fatalf("error = %v, want ErrImagePull", err)
+	if !errors.Is(err, ErrImageNotFound) {
+		t.Fatalf("error = %v, want ErrImageNotFound", err)
 	}
-	if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "create") }) {
-		t.Fatal("container created after failed pull")
+}
+
+func TestCreatePullOutlivesRequest(t *testing.T) {
+	f := newFake()
+	ctx, cancel := context.WithCancel(t.Context())
+	f.onPull = func(pullCtx context.Context) {
+		cancel()
+		if pullCtx.Err() != nil {
+			t.Error("pull canceled with the request")
+		}
+	}
+
+	_, _ = newService(f).Create(ctx, "dev", "ubuntu:24.04")
+	if !f.images["ubuntu:24.04"] {
+		t.Fatal("image not pulled")
 	}
 }
 

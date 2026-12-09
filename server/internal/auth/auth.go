@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/erickzanardo/termote/server/internal/apierror"
 )
 
 // CookieName is the name of the session cookie.
@@ -113,7 +115,7 @@ type userResponse struct {
 func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		apierror.Write(w, http.StatusMethodNotAllowed, apierror.CodeMethodNotAllowed, "method not allowed")
 		return
 	}
 
@@ -122,26 +124,26 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		secs := int(math.Ceil(wait.Seconds()))
 		w.Header().Set("Retry-After", strconv.Itoa(max(secs, 1)))
 		s.logger.Warn("login rate limited", slog.String("ip", ip))
-		writeError(w, http.StatusTooManyRequests, "too many login attempts")
+		apierror.Write(w, http.StatusTooManyRequests, apierror.CodeRateLimited, "too many login attempts; try again later")
 		return
 	}
 
 	var req loginRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLoginBody))
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "invalid request body")
 		return
 	}
 	// The body must hold exactly one JSON value: anything after it (other
 	// than whitespace within the size limit) is rejected.
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "invalid request body")
 		return
 	}
 
 	if !s.credentialsMatch(req.Username, req.Password) {
 		s.logger.Warn("login failed", slog.String("ip", ip))
-		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		apierror.Write(w, http.StatusUnauthorized, apierror.CodeInvalidCredentials, "invalid credentials")
 		return
 	}
 
@@ -152,7 +154,7 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.sessions.Create(s.username)
 	if err != nil {
 		s.logger.Error("create session", slog.Any("error", err))
-		writeError(w, http.StatusInternalServerError, "internal error")
+		apierror.Write(w, http.StatusInternalServerError, apierror.CodeInternal, "internal error")
 		return
 	}
 	// Round MaxAge up so sub-second TTLs never yield MaxAge 0 (omitted); the
@@ -176,7 +178,7 @@ func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Service) HandleMe(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.session(r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthorized")
+		apierror.Write(w, http.StatusUnauthorized, apierror.CodeUnauthorized, "unauthorized")
 		return
 	}
 	writeJSON(w, http.StatusOK, userResponse{Username: sess.Username})
@@ -190,7 +192,7 @@ func (s *Service) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sess, ok := s.session(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
+			apierror.Write(w, http.StatusUnauthorized, apierror.CodeUnauthorized, "unauthorized")
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, sess)))
@@ -296,8 +298,4 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
 }
