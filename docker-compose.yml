@@ -1,0 +1,71 @@
+# Termote stack. Configure it in .env (see .env.example), then:
+#
+#   docker compose up -d --build
+#
+# Using your own reverse proxy instead of Caddy:
+#   1. Set COMPOSE_PROFILES= (empty) in .env so the caddy service is skipped.
+#   2. Point your proxy at termote:8080 (WebSockets must be allowed on
+#      /api/containers/*/terminal). Either attach your proxy to the
+#      `termote-proxy` network, or publish the port on loopback only with a
+#      docker-compose.override.yml:
+#
+#        services:
+#          termote:
+#            ports:
+#              - "127.0.0.1:8080:8080"
+#
+#   Never publish termote on a public interface: serve it over HTTPS only.
+
+name: termote
+
+services:
+  termote:
+    build: .
+    image: termote:local
+    restart: unless-stopped
+    environment:
+      TERMOTE_USERNAME: ${TERMOTE_USERNAME:?set TERMOTE_USERNAME in .env}
+      TERMOTE_PASSWORD: ${TERMOTE_PASSWORD:?set TERMOTE_PASSWORD in .env}
+      TERMOTE_DEFAULT_IMAGE: ${TERMOTE_DEFAULT_IMAGE:-}
+      TERMOTE_CONTAINER_MEMORY: ${TERMOTE_CONTAINER_MEMORY:-}
+      TERMOTE_CONTAINER_CPUS: ${TERMOTE_CONTAINER_CPUS:-}
+    volumes:
+      # Lets Termote manage containers. This is root-equivalent access to the
+      # host: only Caddy should ever be reachable from outside.
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - termote-proxy
+    # No published ports on purpose.
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: [caddy]
+    restart: unless-stopped
+    depends_on:
+      - termote
+    environment:
+      TERMOTE_DOMAIN: ${TERMOTE_DOMAIN:?set TERMOTE_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - termote-proxy
+
+networks:
+  # Network shared by Caddy (or your own proxy) and the termote service.
+  termote-proxy:
+    name: termote-proxy
+  # Network for containers created by Termote, isolated from termote-proxy.
+  # No compose service joins it, so compose only declares it: the server
+  # creates it on demand under this fixed name when it creates containers.
+  termote-workloads:
+    name: termote-workloads
+
+volumes:
+  caddy-data:
+  caddy-config:
