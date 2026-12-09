@@ -8,13 +8,22 @@ import 'package:termote_api_client/termote_api_client.dart';
 ///
 /// The status starts as [AuthStatus.unknown]. Call [restoreSession] at
 /// startup to find out whether the browser already holds a valid session.
+///
+/// Whenever any API request reports that the session has expired, e.g.
+/// because it timed out or the server restarted, the status becomes
+/// [AuthStatus.unauthenticated].
 /// {@endtemplate}
 class AuthenticationRepository {
   /// {@macro authentication_repository}
-  new({required this._apiClient});
+  new({required this._apiClient}) {
+    _sessionExpiredSubscription = _apiClient.sessionExpired.listen(
+      (_) => _update(AuthStatus.unauthenticated, null),
+    );
+  }
 
   final TermoteApiClient _apiClient;
   final _controller = StreamController<AuthStatus>.broadcast();
+  late final StreamSubscription<void> _sessionExpiredSubscription;
 
   AuthStatus _status = AuthStatus.unknown;
   User? _currentUser;
@@ -89,7 +98,10 @@ class AuthenticationRepository {
   }
 
   /// Closes the [status] stream.
-  Future<void> dispose() => _controller.close();
+  Future<void> dispose() async {
+    await _sessionExpiredSubscription.cancel();
+    await _controller.close();
+  }
 
   void _update(AuthStatus status, User? user) {
     _currentUser = user;

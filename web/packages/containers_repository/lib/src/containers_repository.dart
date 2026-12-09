@@ -22,7 +22,8 @@ class ContainersRepository {
   /// Creates and starts a container called [name].
   ///
   /// When [image] is omitted or blank the server uses its default image.
-  /// Throws [ContainerNameConflictFailure] when [name] is already in use.
+  /// Throws [ContainerNameConflictFailure] when [name] is already in use and
+  /// [ContainerImageFailure] when the image cannot be pulled.
   Future<Container> createContainer({required String name, String? image}) =>
       _guard(creating: true, () async {
         final container = await _apiClient.createContainer(
@@ -77,6 +78,10 @@ class ContainersRepository {
     NetworkException() => ContainersNetworkFailure(error),
     ServerException(statusCode: 409) when creating =>
       ContainerNameConflictFailure(error),
+    ServerException(code: ApiErrorCodes.imageNotFound, :final message) =>
+      ContainerImageFailure(error, notFound: true, message: message),
+    ServerException(code: ApiErrorCodes.imagePullFailed, :final message) =>
+      ContainerImageFailure(error, notFound: false, message: message),
     ServerException(statusCode: 404) => ContainerNotFoundFailure(error),
     ServerException(statusCode: 400, :final message) => InvalidContainerFailure(
       error,

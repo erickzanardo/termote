@@ -13,8 +13,15 @@ void main() {
         equals('TooManyRequestsException()'),
       );
       expect(
-        const ServerException(statusCode: 500, message: 'boom').toString(),
-        equals('ServerException(statusCode: 500, message: boom)'),
+        const ServerException(
+          statusCode: 500,
+          code: 'internal_error',
+          message: 'boom',
+        ).toString(),
+        equals(
+          'ServerException(statusCode: 500, code: internal_error, '
+          'message: boom)',
+        ),
       );
       expect(
         const NetworkException('offline').toString(),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -15,6 +16,13 @@ import 'package:termote_api_client/termote_api_client.dart';
 /// browser manages. When the API lives on a different origin (dev mode),
 /// inject a `BrowserClient` from `package:http/browser_client.dart` with
 /// `withCredentials` set to `true` so the cookie is sent and stored.
+///
+/// Whenever a request answers `401` because the session is missing or has
+/// expired, [sessionExpired] emits, so the app can send the user back to the
+/// login page from a single place.
+///
+/// Requests have no timeout: creating a container can take minutes while the
+/// server pulls its image.
 /// {@endtemplate}
 class TermoteApiClient {
   /// {@macro termote_api_client}
@@ -23,6 +31,14 @@ class TermoteApiClient {
 
   final http.Client _httpClient;
   final Uri _baseUrl;
+  final _sessionExpired = StreamController<void>.broadcast();
+
+  /// Emits each time a request is refused with `401` for lack of a valid
+  /// session. Failed logins, which also answer `401`, do not emit.
+  Stream<void> get sessionExpired => _sessionExpired.stream;
+
+  /// Closes [sessionExpired].
+  Future<void> dispose() => _sessionExpired.close();
 
   static Uri _normalize(Uri uri) =>
       uri.path.endsWith('/') ? uri : uri.replace(path: '${uri.path}/');
@@ -44,6 +60,7 @@ class TermoteApiClient {
         headers: _jsonHeaders,
         body: jsonEncode({'username': username, 'password': password}),
       ),
+      reportsSessionExpiry: false,
     );
   }
 
@@ -69,7 +86,8 @@ class TermoteApiClient {
   /// Creates and starts a container called [name].
   ///
   /// When [image] is omitted or blank the server uses its default image.
-  /// A name conflict surfaces as a [ServerException] with status code `409`.
+  /// A name conflict surfaces as a [ServerException] with status code `409`,
+  /// an unknown image as one with the [ApiErrorCodes.imageNotFound] code.
   Future<ContainerDto> createContainer({
     required String name,
     String? image,
@@ -114,7 +132,10 @@ class TermoteApiClient {
 
   Uri _uri(String path) => _baseUrl.resolve(path);
 
-  Future<http.Response> _send(Future<http.Response> Function() request) async {
+  Future<http.Response> _send(
+    Future<http.Response> Function() request, {
+    bool reportsSessionExpiry = true,
+  }) async {
     final http.Response response;
     try {
       response = await request();
@@ -124,24 +145,36 @@ class TermoteApiClient {
 
     final statusCode = response.statusCode;
     if (statusCode >= 200 && statusCode < 300) return response;
-    if (statusCode == 401) throw const UnauthorizedException();
+    if (statusCode == 401) {
+      if (reportsSessionExpiry && !_sessionExpired.isClosed) {
+        _sessionExpired.add(null);
+      }
+      throw const UnauthorizedException();
+    }
     if (statusCode == 429) throw const TooManyRequestsException();
-    throw ServerException(
-      statusCode: statusCode,
-      message: _errorMessage(response),
-    );
+    final (code, message) = _error(response);
+    throw ServerException(statusCode: statusCode, code: code, message: message);
   }
 
-  static String? _errorMessage(http.Response response) {
+  /// Reads `{"error": {"code": ..., "message": ...}}` from [response].
+  static (String?, String?) _error(http.Response response) {
     try {
       final body = jsonDecode(response.body);
-      if (body is Map<String, dynamic> && body['error'] is String) {
-        return body['error'] as String;
+      if (body is Map<String, dynamic>) {
+        final error = body['error'];
+        if (error is Map<String, dynamic>) {
+          final code = error['code'];
+          final message = error['message'];
+          return (
+            code is String ? code : null,
+            message is String ? message : null,
+          );
+        }
       }
     } on FormatException {
-      // Not JSON: no message to extract.
+      // Not JSON: no details to extract.
     }
-    return null;
+    return (null, null);
   }
 
   static T _decode<T>(

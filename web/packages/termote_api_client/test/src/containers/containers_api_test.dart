@@ -134,12 +134,19 @@ void main() {
       });
 
       test('throws ServerException on name conflict', () {
-        stubPost(http.Response('{"error":"name already in use"}', 409));
+        stubPost(
+          http.Response(
+            '{"error":{"code":"name_conflict",'
+            '"message":"name already in use"}}',
+            409,
+          ),
+        );
         expect(
           () => client.createContainer(name: 'dev'),
           throwsA(
             isA<ServerException>()
                 .having((e) => e.statusCode, 'statusCode', 409)
+                .having((e) => e.code, 'code', 'name_conflict')
                 .having((e) => e.message, 'message', 'name already in use'),
           ),
         );

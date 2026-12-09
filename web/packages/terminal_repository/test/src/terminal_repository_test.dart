@@ -14,6 +14,7 @@ void main() {
 
     setUp(() {
       client = _MockTerminalSocketClient();
+      when(() => client.checkSession()).thenAnswer((_) async => true);
       repository = TerminalRepository(client: client);
     });
 
@@ -44,6 +45,30 @@ void main() {
             ),
           ),
         );
+      });
+
+      test('checks the session when the connection drops', () async {
+        final channel = FakeWebSocketChannel();
+        when(() => client.connect('abc')).thenAnswer((_) async => channel);
+
+        final session = await repository.openSession('abc');
+        await channel.serverClose(1006);
+        await session.closed;
+        await Future<void>.delayed(Duration.zero);
+
+        verify(() => client.checkSession()).called(1);
+      });
+
+      test('does not check the session when the shell ends', () async {
+        final channel = FakeWebSocketChannel();
+        when(() => client.connect('abc')).thenAnswer((_) async => channel);
+
+        final session = await repository.openSession('abc');
+        await channel.serverClose(1000);
+        await session.closed;
+        await Future<void>.delayed(Duration.zero);
+
+        verifyNever(() => client.checkSession());
       });
     });
   });

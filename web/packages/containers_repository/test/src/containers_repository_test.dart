@@ -126,6 +126,25 @@ void main() {
         );
       });
 
+      for (final (code, notFound) in [
+        (ApiErrorCodes.imageNotFound, true),
+        (ApiErrorCodes.imagePullFailed, false),
+      ]) {
+        test('throws ContainerImageFailure on $code', () {
+          when(() => apiClient.createContainer(name: 'dev')).thenThrow(
+            ServerException(statusCode: 422, code: code, message: 'img'),
+          );
+          expect(
+            () => repository.createContainer(name: 'dev'),
+            throwsA(
+              isA<ContainerImageFailure>()
+                  .having((f) => f.notFound, 'notFound', notFound)
+                  .having((f) => f.message, 'message', 'img'),
+            ),
+          );
+        });
+      }
+
       test('throws InvalidContainerFailure with the message on 400', () {
         when(() => apiClient.createContainer(name: '!')).thenThrow(
           const ServerException(statusCode: 400, message: 'invalid name'),

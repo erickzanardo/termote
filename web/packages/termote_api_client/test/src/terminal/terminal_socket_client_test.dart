@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 
 class _MockWebSocketChannel extends Mock implements WebSocketChannel;
 
+class _MockTermoteApiClient extends Mock implements TermoteApiClient;
+
 void main() {
   group(TerminalSocketClient, () {
     late WebSocketChannel channel;
@@ -143,6 +145,57 @@ void main() {
           client.connect('abc'),
           throwsA(isA<NetworkException>()),
         );
+      });
+    });
+
+    group('with an api client', () {
+      late TermoteApiClient apiClient;
+
+      setUp(() {
+        apiClient = _MockTermoteApiClient();
+        client = TerminalSocketClient(
+          baseUrl: Uri.parse('http://h'),
+          channelFactory: (_) => channel,
+          apiClient: apiClient,
+        );
+        when(() => channel.ready)
+            .thenAnswer((_) => Future.error(const SocketException('refused')));
+      });
+
+      test(
+        'connect throws UnauthorizedException when the session expired',
+        () async {
+          when(apiClient.me).thenThrow(const UnauthorizedException());
+          await expectLater(
+            client.connect('abc'),
+            throwsA(isA<UnauthorizedException>()),
+          );
+          verify(apiClient.me).called(1);
+        },
+      );
+
+      test(
+        'connect throws NetworkException when the session is valid',
+        () async {
+          when(apiClient.me)
+              .thenAnswer((_) async => const AuthUser(username: 'alice'));
+          await expectLater(
+            client.connect('abc'),
+            throwsA(isA<NetworkException>()),
+          );
+        },
+      );
+
+      test(
+        'checkSession assumes a valid session when it cannot tell',
+        () async {
+          when(apiClient.me).thenThrow(const NetworkException('offline'));
+          expect(await client.checkSession(), isTrue);
+        },
+      );
+
+      test('checkSession is true without an api client', () async {
+        expect(await buildClient().checkSession(), isTrue);
       });
     });
   });

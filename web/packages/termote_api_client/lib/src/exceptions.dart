@@ -33,17 +33,23 @@ final class TooManyRequestsException extends TermoteApiException {
 /// {@endtemplate}
 final class ServerException extends TermoteApiException {
   /// {@macro server_exception}
-  const new({required this.statusCode, this.message});
+  const new({required this.statusCode, this.code, this.message});
 
   /// The HTTP status code of the response.
   final int statusCode;
 
-  /// The `error` message from the response body, when present.
+  /// The machine-readable `error.code` from the response body, when present,
+  /// e.g. `image_not_found`. See [ApiErrorCodes].
+  final String? code;
+
+  /// The human-readable `error.message` from the response body, when
+  /// present.
   final String? message;
 
   @override
   String toString() =>
-      'ServerException(statusCode: $statusCode, message: $message)';
+      'ServerException(statusCode: $statusCode, code: $code, '
+      'message: $message)';
 }
 
 /// {@template network_exception}
@@ -72,4 +78,14 @@ final class MalformedResponseException extends TermoteApiException {
 
   @override
   String toString() => 'MalformedResponseException($error)';
+}
+
+/// Error codes the Termote API reports in `error.code`, among others.
+abstract final class ApiErrorCodes {
+  /// The image to create a container from does not exist, or the registry
+  /// requires credentials for it.
+  static const imageNotFound = 'image_not_found';
+
+  /// The image could not be pulled because of a registry or network error.
+  static const imagePullFailed = 'image_pull_failed';
 }
