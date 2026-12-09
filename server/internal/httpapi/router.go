@@ -27,7 +27,13 @@ type Options struct {
 	// DevCORSOrigin, when set, is allowed to call the API cross-origin with
 	// credentials. Meant for local development only.
 	DevCORSOrigin string
+	// BodyReadTimeout bounds how long reading a request body may take;
+	// DefaultBodyReadTimeout when 0.
+	BodyReadTimeout time.Duration
 }
+
+// DefaultBodyReadTimeout is the default for Options.BodyReadTimeout.
+const DefaultBodyReadTimeout = 10 * time.Second
 
 // NewRouter returns the root handler.
 func NewRouter(opts Options) http.Handler {
@@ -51,7 +57,32 @@ func NewRouter(opts Options) http.Handler {
 	if opts.DevCORSOrigin != "" {
 		h = devCORS(opts.DevCORSOrigin, h)
 	}
-	return logRequests(opts.Logger, h)
+	timeout := opts.BodyReadTimeout
+	if timeout <= 0 {
+		timeout = DefaultBodyReadTimeout
+	}
+	return boundBodyReads(timeout, opts.Logger, logRequests(opts.Logger, h))
+}
+
+// boundBodyReads sets a read deadline on requests that carry a body.
+//
+// The server only sets ReadHeaderTimeout: a global ReadTimeout would also cut
+// long-lived WebSocket connections. Without a deadline, a client that declares
+// a body and stalls can hold a connection forever, even when the handler
+// rejects the request without reading the body, because net/http drains the
+// unread body before replying. Once the body has been read to EOF, net/http
+// clears the deadline itself when it starts its background read, so slow
+// handlers are not canceled. Requests without a body (including WebSocket
+// upgrades) are left untouched.
+func boundBodyReads(timeout time.Duration, logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody {
+			if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout)); err != nil {
+				logger.Warn("cannot set request read deadline", slog.Any("error", err))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // devCORS lets the configured origin call the API with credentials and answers

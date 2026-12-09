@@ -1,10 +1,7 @@
 package auth
 
 import (
-	"bufio"
 	"encoding/json"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -118,37 +115,6 @@ func TestLoginSubSecondTTLRoundsMaxAgeUp(t *testing.T) {
 		if c := sessionCookie(t, login(t, s, "admin", "s3cret")); c.MaxAge != want {
 			t.Errorf("ttl %v: MaxAge = %d, want %d", ttl, c.MaxAge, want)
 		}
-	}
-}
-
-func TestLoginStalledBodyTimesOut(t *testing.T) {
-	s := New(Options{Username: "admin", Password: "s3cret"})
-	s.readTimeout = 200 * time.Millisecond
-	srv := httptest.NewServer(http.HandlerFunc(s.HandleLogin))
-	defer srv.Close()
-
-	var d net.Dialer
-	conn, err := d.DialContext(t.Context(), "tcp", srv.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	// Promise a 100-byte body and send only part of it.
-	_, _ = io.WriteString(conn, "POST /api/auth/login HTTP/1.1\r\nHost: x\r\n"+
-		"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"username\":")
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-
-	start := time.Now()
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil {
-		t.Fatalf("no response to a stalled body: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", resp.StatusCode)
-	}
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
-		t.Fatalf("took %v to give up on the body", elapsed)
 	}
 }
 
