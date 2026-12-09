@@ -1,0 +1,17 @@
+name: containers_repository
+description: Repository that manages the Termote containers of the web portal
+version: 0.1.0+1
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  meta: ^1.19.0
+  termote_api_client:
+    path: ../termote_api_client
+
+dev_dependencies:
+  mocktail: ^1.0.5
+  test: ^1.32.0
+  very_good_analysis: ^11.0.0

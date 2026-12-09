@@ -1,0 +1,87 @@
+import 'package:containers_repository/containers_repository.dart';
+import 'package:termote_api_client/termote_api_client.dart';
+
+/// {@template containers_repository}
+/// Lists, creates, pauses, resumes and deletes the containers managed by
+/// Termote.
+///
+/// Every method throws a [ContainersFailure] when it fails.
+/// {@endtemplate}
+class ContainersRepository {
+  /// {@macro containers_repository}
+  new({required this._apiClient});
+
+  final TermoteApiClient _apiClient;
+
+  /// Lists the containers managed by Termote.
+  Future<List<Container>> listContainers() => _guard(() async {
+    final containers = await _apiClient.listContainers();
+    return containers.map(_toContainer).toList();
+  });
+
+  /// Creates and starts a container called [name].
+  ///
+  /// When [image] is omitted or blank the server uses its default image.
+  /// Throws [ContainerNameConflictFailure] when [name] is already in use.
+  Future<Container> createContainer({required String name, String? image}) =>
+      _guard(creating: true, () async {
+        final container = await _apiClient.createContainer(
+          name: name,
+          image: image,
+        );
+        return _toContainer(container);
+      });
+
+  /// Pauses (stops) the container with [id], keeping its filesystem.
+  Future<void> pauseContainer(String id) =>
+      _guard(() => _apiClient.pauseContainer(id));
+
+  /// Resumes (starts) the container with [id].
+  Future<void> resumeContainer(String id) =>
+      _guard(() => _apiClient.resumeContainer(id));
+
+  /// Deletes the container with [id].
+  Future<void> deleteContainer(String id) =>
+      _guard(() => _apiClient.deleteContainer(id));
+
+  static Container _toContainer(ContainerDto dto) => Container(
+    id: dto.id,
+    name: dto.name,
+    image: dto.image,
+    status: ContainerStatus.fromApi(dto.status),
+    createdAt: dto.createdAt,
+  );
+
+  /// Runs [action], turning API errors into [ContainersFailure]s.
+  ///
+  /// A `409` is a name conflict only when [creating] a container.
+  static Future<T> _guard<T>(
+    Future<T> Function() action, {
+    bool creating = false,
+  }) async {
+    try {
+      return await action();
+    } on TermoteApiException catch (error, stackTrace) {
+      Error.throwWithStackTrace(
+        _toFailure(error, creating: creating),
+        stackTrace,
+      );
+    }
+  }
+
+  static ContainersFailure _toFailure(
+    TermoteApiException error, {
+    required bool creating,
+  }) => switch (error) {
+    UnauthorizedException() => ContainersUnauthorizedFailure(error),
+    NetworkException() => ContainersNetworkFailure(error),
+    ServerException(statusCode: 409) when creating =>
+      ContainerNameConflictFailure(error),
+    ServerException(statusCode: 404) => ContainerNotFoundFailure(error),
+    ServerException(statusCode: 400, :final message) => InvalidContainerFailure(
+      error,
+      message: message,
+    ),
+    _ => ContainersUnknownFailure(error),
+  };
+}
