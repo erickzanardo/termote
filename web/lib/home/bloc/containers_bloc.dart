@@ -37,6 +37,9 @@ class ContainersBloc extends Bloc<ContainersEvent, ContainersState> {
 
   final ContainersRepository _containersRepository;
 
+  /// Number of the latest fetch, so slower, older fetches are dropped.
+  int _latestFetch = 0;
+
   Future<void> _onRequested(
     ContainersRequested event,
     Emitter<ContainersState> emit,
@@ -74,9 +77,14 @@ class ContainersBloc extends Bloc<ContainersEvent, ContainersState> {
   }
 
   /// Replaces the list with the one the server reports now.
+  ///
+  /// Fetches run concurrently, so only the latest one started updates the
+  /// state: an older one finishing last would show a stale list.
   Future<void> _fetch(Emitter<ContainersState> emit) async {
+    final fetch = ++_latestFetch;
     try {
       final containers = await _containersRepository.listContainers();
+      if (fetch != _latestFetch) return;
       emit(
         state.copyWith(
           status: ContainersStatus.success,
@@ -85,6 +93,7 @@ class ContainersBloc extends Bloc<ContainersEvent, ContainersState> {
         ),
       );
     } on ContainersFailure catch (failure, stackTrace) {
+      if (fetch != _latestFetch) return;
       emit(
         state.copyWith(
           status: ContainersStatus.failure,

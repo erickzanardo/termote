@@ -41,6 +41,7 @@ class CreateContainerCubit extends Cubit<CreateContainerState> {
         name: state.name.trim(),
         image: image.isEmpty ? null : image,
       );
+      if (isClosed) return;
       emit(
         state.copyWith(
           status: CreateContainerStatus.success,
@@ -48,6 +49,7 @@ class CreateContainerCubit extends Cubit<CreateContainerState> {
         ),
       );
     } on ContainersFailure catch (failure, stackTrace) {
+      if (isClosed) return;
       emit(
         state.copyWith(
           status: CreateContainerStatus.failure,

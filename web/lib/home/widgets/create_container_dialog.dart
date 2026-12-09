@@ -12,6 +12,9 @@ Future<Container?> showCreateContainerDialog(BuildContext context) {
   final repository = context.read<ContainersRepository>();
   return showDialog<Container>(
     context: context,
+    // Closing while a request runs would lose the created container: the
+    // dialog closes itself once done, or through its cancel button.
+    barrierDismissible: false,
     builder: (_) => BlocProvider(
       create: (_) => CreateContainerCubit(containersRepository: repository),
       child: const CreateContainerDialog(),
@@ -39,53 +42,56 @@ class CreateContainerDialog extends StatelessWidget {
           current.status == CreateContainerStatus.success &&
           previous.status != current.status,
       listener: (context, state) => Navigator.of(context).pop(state.container),
-      child: AlertDialog(
-        title: Text(l10n.createContainerDialogTitle),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 280, maxWidth: 400),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                key: const Key('createContainerDialog_name_textField'),
-                enabled: !inProgress,
-                autofocus: true,
-                textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  labelText: l10n.createContainerNameLabel,
-                  errorText: showNameError
-                      ? l10n.createContainerNameInvalid
-                      : null,
-                  errorMaxLines: 3,
+      child: PopScope(
+        canPop: !inProgress,
+        child: AlertDialog(
+          title: Text(l10n.createContainerDialogTitle),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 280, maxWidth: 400),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  key: const Key('createContainerDialog_name_textField'),
+                  enabled: !inProgress,
+                  autofocus: true,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: l10n.createContainerNameLabel,
+                    errorText: showNameError
+                        ? l10n.createContainerNameInvalid
+                        : null,
+                    errorMaxLines: 3,
+                  ),
+                  onChanged: cubit.nameChanged,
                 ),
-                onChanged: cubit.nameChanged,
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                key: const Key('createContainerDialog_image_textField'),
-                enabled: !inProgress,
-                textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  labelText: l10n.createContainerImageLabel,
-                  helperText: l10n.createContainerImageHelper,
-                  helperMaxLines: 2,
+                const SizedBox(height: 16),
+                TextField(
+                  key: const Key('createContainerDialog_image_textField'),
+                  enabled: !inProgress,
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(
+                    labelText: l10n.createContainerImageLabel,
+                    helperText: l10n.createContainerImageHelper,
+                    helperMaxLines: 2,
+                  ),
+                  onChanged: cubit.imageChanged,
+                  onSubmitted: (_) => cubit.submit(),
                 ),
-                onChanged: cubit.imageChanged,
-                onSubmitted: (_) => cubit.submit(),
-              ),
-              const _CreateContainerErrorText(),
-            ],
+                const _CreateContainerErrorText(),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              key: const Key('createContainerDialog_cancel_button'),
+              onPressed: inProgress ? null : () => Navigator.of(context).pop(),
+              child: Text(l10n.dialogCancelButton),
+            ),
+            const _SubmitButton(),
+          ],
         ),
-        actions: [
-          TextButton(
-            key: const Key('createContainerDialog_cancel_button'),
-            onPressed: inProgress ? null : () => Navigator.of(context).pop(),
-            child: Text(l10n.dialogCancelButton),
-          ),
-          const _SubmitButton(),
-        ],
       ),
     );
   }

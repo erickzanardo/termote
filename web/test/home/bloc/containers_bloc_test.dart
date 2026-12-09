@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bloc_test/bloc_test.dart';
 import 'package:containers_repository/containers_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -118,6 +120,58 @@ void main() {
           errors: () => [failure],
         );
       }
+    });
+
+    group('overlapping fetches', () {
+      late Completer<List<Container>> slow;
+      late Completer<List<Container>> fast;
+
+      // Built inside the bloc test zone: errors do not cross zones.
+      ContainersBloc buildWithTwoFetches() {
+        slow = Completer();
+        fast = Completer();
+        final responses = [slow.future, fast.future];
+        when(() => containersRepository.listContainers())
+            .thenAnswer((_) => responses.removeAt(0));
+        return buildBloc();
+      }
+
+      Future<void> requestTwice(ContainersBloc bloc) async {
+        bloc
+          ..add(const ContainersRequested())
+          ..add(const ContainersRequested());
+        await Future<void>.delayed(Duration.zero);
+        fast.complete([stopped]);
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      final latest = [
+        const ContainersState(status: ContainersStatus.loading),
+        ContainersState(
+          status: ContainersStatus.success,
+          containers: [stopped],
+        ),
+      ];
+
+      blocTest<ContainersBloc, ContainersState>(
+        'drops the list of an older fetch that finishes last',
+        build: buildWithTwoFetches,
+        act: (bloc) async {
+          await requestTwice(bloc);
+          slow.complete([running]);
+        },
+        expect: () => latest,
+      );
+
+      blocTest<ContainersBloc, ContainersState>(
+        'drops the failure of an older fetch that finishes last',
+        build: buildWithTwoFetches,
+        act: (bloc) async {
+          await requestTwice(bloc);
+          slow.completeError(const ContainersNetworkFailure('e'));
+        },
+        expect: () => latest,
+      );
     });
 
     final loaded = ContainersState(

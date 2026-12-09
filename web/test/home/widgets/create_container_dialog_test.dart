@@ -206,6 +206,52 @@ void main() {
           .called(1);
     });
 
+    testWidgets('cannot be dismissed while creating', (tester) async {
+      final created = testContainer();
+      final completer = Completer<Container>();
+      when(
+        () => containersRepository.createContainer(
+          name: any(named: 'name'),
+          image: any(named: 'image'),
+        ),
+      ).thenAnswer((_) => completer.future);
+      await openDialog(tester);
+      await tester.enterText(
+        find.byKey(const Key('createContainerDialog_name_textField')),
+        'alpha',
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const Key('createContainerDialog_submit_button')),
+      );
+      await tester.pump();
+
+      // The spinner never settles, so pump past the dismiss animations.
+      await tester.tapAt(Offset.zero);
+      await tester.pump(const Duration(seconds: 1));
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      await navigator.maybePop();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(CreateContainerDialog), findsOneWidget);
+
+      completer.complete(created);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CreateContainerDialog), findsNothing);
+      expect(await result, created);
+    });
+
+    testWidgets('can be closed with back while idle', (tester) async {
+      await openDialog(tester);
+
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      await navigator.maybePop();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CreateContainerDialog), findsNothing);
+      expect(await result, isNull);
+    });
+
     testWidgets('resolves to null when cancelled', (tester) async {
       await openDialog(tester);
 

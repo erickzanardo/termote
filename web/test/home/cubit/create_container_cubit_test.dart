@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bloc_test/bloc_test.dart';
 import 'package:containers_repository/containers_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -120,6 +122,42 @@ void main() {
         ).called(1);
       },
     );
+
+    test('emits nothing once closed while creating', () async {
+      final completer = Completer<Container>();
+      when(
+        () => containersRepository.createContainer(
+          name: any(named: 'name'),
+          image: any(named: 'image'),
+        ),
+      ).thenAnswer((_) => completer.future);
+      final cubit = buildCubit()..nameChanged('alpha');
+
+      final submission = cubit.submit();
+      await cubit.close();
+      completer.complete(created);
+
+      await expectLater(submission, completes);
+      expect(cubit.state.status, CreateContainerStatus.inProgress);
+    });
+
+    test('reports nothing once closed while a creation fails', () async {
+      final completer = Completer<Container>();
+      when(
+        () => containersRepository.createContainer(
+          name: any(named: 'name'),
+          image: any(named: 'image'),
+        ),
+      ).thenAnswer((_) => completer.future);
+      final cubit = buildCubit()..nameChanged('alpha');
+
+      final submission = cubit.submit();
+      await cubit.close();
+      completer.completeError(const ContainersNetworkFailure('e'));
+
+      await expectLater(submission, completes);
+      expect(cubit.state.status, CreateContainerStatus.inProgress);
+    });
 
     for (final (failure, error, message) in [
       (
