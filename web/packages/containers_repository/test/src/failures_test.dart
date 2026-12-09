@@ -13,6 +13,10 @@ void main() {
         equals('InvalidContainerFailure(e)'),
       );
       expect(
+        const ContainerImageFailure('e', notFound: true).toString(),
+        equals('ContainerImageFailure(e)'),
+      );
+      expect(
         const ContainerNotFoundFailure('e').toString(),
         equals('ContainerNotFoundFailure(e)'),
       );

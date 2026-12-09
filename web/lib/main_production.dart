@@ -13,7 +13,9 @@ Future<void> main() async {
     return App(
       authenticationRepository: AuthenticationRepository(apiClient: apiClient),
       containersRepository: ContainersRepository(apiClient: apiClient),
-      terminalRepository: TerminalRepository(client: TerminalSocketClient()),
+      terminalRepository: TerminalRepository(
+        client: TerminalSocketClient(apiClient: apiClient),
+      ),
       preferences: SharedPreferencesAsync(),
     );
   });

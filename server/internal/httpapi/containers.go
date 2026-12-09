@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 
+	"github.com/erickzanardo/termote/server/internal/apierror"
 	"github.com/erickzanardo/termote/server/internal/containers"
 )
 
@@ -65,11 +67,11 @@ func (h containerHandlers) create(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCreateBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "invalid request body")
 		return
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "invalid request body")
 		return
 	}
 
@@ -103,27 +105,42 @@ func (h containerHandlers) action(w http.ResponseWriter, r *http.Request, fn fun
 }
 
 // fail maps service errors to responses. Docker errors are logged and reported
-// as a generic 502, since their messages may leak host details.
+// with generic messages, since theirs may leak host details.
 func (h containerHandlers) fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, containers.ErrNotFound):
-		writeError(w, http.StatusNotFound, "container not found")
+		apierror.Write(w, http.StatusNotFound, apierror.CodeContainerNotFound, "container not found")
 	case errors.Is(err, containers.ErrNameConflict):
-		writeError(w, http.StatusConflict, containers.ErrNameConflict.Error())
-	case errors.Is(err, containers.ErrInvalidName), errors.Is(err, containers.ErrInvalidImage):
-		writeError(w, http.StatusBadRequest, err.Error())
+		apierror.Write(w, http.StatusConflict, apierror.CodeNameConflict, containers.ErrNameConflict.Error())
+	case errors.Is(err, containers.ErrInvalidName):
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidName, err.Error())
+	case errors.Is(err, containers.ErrInvalidImage):
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidImage, err.Error())
+	case errors.Is(err, containers.ErrImageNotFound):
+		// The user's mistake, not an upstream failure: an image that does
+		// not exist or that the registry refuses to serve without login.
+		h.logger.Warn("image not found", slog.Any("error", err))
+		apierror.Write(w, http.StatusUnprocessableEntity, apierror.CodeImageNotFound,
+			fmt.Sprintf("image %q not found, or it requires registry credentials", imageOf(err)))
 	case errors.Is(err, containers.ErrImagePull):
 		h.logger.Error("image pull failed", slog.Any("error", err))
-		writeError(w, http.StatusBadGateway, "could not pull image")
+		apierror.Write(w, http.StatusBadGateway, apierror.CodeImagePullFailed,
+			fmt.Sprintf("could not pull image %q", imageOf(err)))
 	case errors.Is(err, containers.ErrStart):
 		h.logger.Error("container start failed", slog.Any("error", err))
-		writeError(w, http.StatusBadGateway, "container failed to start; the image must provide a sleep binary")
+		apierror.Write(w, http.StatusBadGateway, apierror.CodeContainerStartFailed, "container failed to start; the image must provide a sleep binary")
 	default:
 		h.logger.Error("docker operation failed", slog.Any("error", err))
-		writeError(w, http.StatusBadGateway, "docker operation failed")
+		apierror.Write(w, http.StatusBadGateway, apierror.CodeDockerError, "docker operation failed")
 	}
 }
 
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+// imageOf returns the image reference carried by a pull error, or "" when it
+// has none.
+func imageOf(err error) string {
+	var ie *containers.ImageError
+	if errors.As(err, &ie) {
+		return ie.Image
+	}
+	return ""
 }

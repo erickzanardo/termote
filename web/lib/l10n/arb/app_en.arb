@@ -191,6 +191,18 @@
     "@createContainerInvalidError": {
         "description": "Shown when the server rejects the request without giving a reason"
     },
+    "createContainerImageNotFoundError": "The image was not found, or it requires registry credentials.",
+    "@createContainerImageNotFoundError": {
+        "description": "Shown when the image to create a container from does not exist and the server gave no reason"
+    },
+    "createContainerImagePullError": "Could not pull the image. Check the server's connection to the registry and try again.",
+    "@createContainerImagePullError": {
+        "description": "Shown when pulling the image fails for a registry or network error and the server gave no reason"
+    },
+    "createContainerInProgressHint": "Creating the container. Pulling a new image can take a few minutes.",
+    "@createContainerInProgressHint": {
+        "description": "Shown while a container is being created, which includes pulling its image when missing"
+    },
     "terminalPageTitle": "Terminal: {name}",
     "@terminalPageTitle": {
         "description": "Title of the terminal page, with the container name",

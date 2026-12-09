@@ -10,6 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/erickzanardo/termote/server/internal/apierror"
 	"github.com/erickzanardo/termote/server/internal/auth"
 	"github.com/erickzanardo/termote/server/internal/containers"
 	"github.com/erickzanardo/termote/server/internal/terminal"
@@ -38,17 +39,17 @@ type terminalHandler struct {
 // the upgrade, so errors are plain HTTP responses.
 func (h terminalHandler) serve(w http.ResponseWriter, r *http.Request) {
 	if !h.auth.CheckOrigin(r) {
-		writeError(w, http.StatusForbidden, "origin not allowed")
+		apierror.Write(w, http.StatusForbidden, apierror.CodeOriginNotAllowed, "origin not allowed")
 		return
 	}
 	if !isWebSocketUpgrade(r) {
 		w.Header().Set("Upgrade", "websocket")
-		writeError(w, http.StatusUpgradeRequired, "websocket upgrade required")
+		apierror.Write(w, http.StatusUpgradeRequired, apierror.CodeUpgradeRequired, "websocket upgrade required")
 		return
 	}
 	size, ok := parseSize(r.URL.Query())
 	if !ok {
-		writeError(w, http.StatusBadRequest, "cols and rows must be given together, each between 1 and "+strconv.Itoa(terminal.MaxDimension))
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "cols and rows must be given together, each between 1 and "+strconv.Itoa(terminal.MaxDimension))
 		return
 	}
 
@@ -58,14 +59,14 @@ func (h terminalHandler) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.Status != containers.StatusRunning {
-		writeError(w, http.StatusConflict, "container is not running")
+		apierror.Write(w, http.StatusConflict, apierror.CodeContainerNotRunning, "container is not running")
 		return
 	}
 
 	sh, err := h.terminals.Open(r.Context(), c.ID, size)
 	if err != nil {
 		h.logger.Error("open shell failed", slog.String("container", c.ID), slog.Any("error", err))
-		writeError(w, http.StatusBadGateway, "could not start a shell")
+		apierror.Write(w, http.StatusBadGateway, apierror.CodeShellFailed, "could not start a shell")
 		return
 	}
 

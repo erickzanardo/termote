@@ -56,6 +56,10 @@ class CreateContainerCubit extends Cubit<CreateContainerState> {
           error: () => switch (failure) {
             ContainerNameConflictFailure() => CreateContainerError.conflict,
             InvalidContainerFailure() => CreateContainerError.invalid,
+            ContainerImageFailure(notFound: true) =>
+              CreateContainerError.imageNotFound,
+            ContainerImageFailure(notFound: false) =>
+              CreateContainerError.imagePull,
             ContainersNetworkFailure() => CreateContainerError.network,
             ContainersUnauthorizedFailure() =>
               CreateContainerError.unauthorized,
@@ -63,7 +67,8 @@ class CreateContainerCubit extends Cubit<CreateContainerState> {
             ContainersUnknownFailure() => CreateContainerError.unknown,
           },
           errorMessage: () => switch (failure) {
-            InvalidContainerFailure(:final message) => message,
+            InvalidContainerFailure(:final message) ||
+            ContainerImageFailure(:final message) => message,
             _ => null,
           },
         ),

@@ -98,6 +98,13 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(tester.widget<TextField>(find.byKey(nameField)).enabled, isFalse);
       expect(
+        find.text(
+          'Creating the container. '
+          'Pulling a new image can take a few minutes.',
+        ),
+        findsOneWidget,
+      );
+      expect(
         tester.widget<TextButton>(find.byKey(cancelButton)).onPressed,
         isNull,
       );
@@ -118,6 +125,22 @@ void main() {
         CreateContainerError.invalid,
         null,
         'The server rejected the name or image.',
+      ),
+      (
+        CreateContainerError.imageNotFound,
+        'image "nope:1" not found',
+        'image "nope:1" not found',
+      ),
+      (
+        CreateContainerError.imageNotFound,
+        null,
+        'The image was not found, or it requires registry credentials.',
+      ),
+      (
+        CreateContainerError.imagePull,
+        null,
+        "Could not pull the image. Check the server's connection to the "
+            'registry and try again.',
       ),
       (
         CreateContainerError.network,

@@ -84,7 +84,16 @@ TERMOTE_DEV_CORS_ORIGIN=           # e.g. http://localhost:3000 (localhost only)
 
 ### Containers payloads
 
-All bodies are JSON; errors are `{"error": "<message>"}`.
+All bodies are JSON. Every endpoint reports errors the same way:
+
+```json
+{"error": {"code": "image_not_found", "message": "image \"nope:1\" not found, or it requires registry credentials"}}
+```
+
+`code` is stable and meant for clients to branch on; `message` is for people
+and may change. Codes are defined in `server/internal/apierror`; any request
+without a valid session answers `401` `unauthorized`, which the web app treats
+as "session expired" and sends the user back to `/login`.
 
 A container is serialized as:
 
@@ -109,7 +118,7 @@ like one that does not exist.
 | Route | Success | Errors |
 |---|---|---|
 | `GET /api/containers` | `200` `{"containers": [<container>…]}` | |
-| `POST /api/containers` | `201` `<container>` | `400` invalid name or image, `409` name in use, `502` image pull or start failed |
+| `POST /api/containers` | `201` `<container>` | `400` invalid name or image, `409` name in use, `422` image not found or private, `502` registry, pull or start failure |
 | `POST /api/containers/{id}/pause` | `204` | `404` unknown or unmanaged id |
 | `POST /api/containers/{id}/resume` | `204` | `404` |
 | `DELETE /api/containers/{id}` | `204` | `404` |

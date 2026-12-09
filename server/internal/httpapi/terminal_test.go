@@ -122,19 +122,20 @@ func TestTerminalRejectionsHappenBeforeUpgrade(t *testing.T) {
 		target string
 		noAuth bool
 		want   int
+		code   string
 	}{
-		{name: "no session", noAuth: true, want: http.StatusUnauthorized},
-		{name: "foreign origin", mutate: func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, want: http.StatusForbidden},
-		{name: "missing origin", mutate: func(r *http.Request) { r.Header.Del("Origin") }, want: http.StatusForbidden},
-		{name: "not an upgrade", mutate: func(r *http.Request) { r.Header.Del("Upgrade") }, want: http.StatusUpgradeRequired},
-		{name: "only cols", target: "/api/containers/abc/terminal?cols=80", want: http.StatusBadRequest},
-		{name: "zero rows", target: "/api/containers/abc/terminal?cols=80&rows=0", want: http.StatusBadRequest},
-		{name: "huge cols", target: "/api/containers/abc/terminal?cols=5000&rows=40", want: http.StatusBadRequest},
-		{name: "not a number", target: "/api/containers/abc/terminal?cols=x&rows=40", want: http.StatusBadRequest},
-		{name: "unknown container", svc: &fakeContainers{err: containers.ErrNotFound}, want: http.StatusNotFound},
-		{name: "stopped container", svc: &fakeContainers{get: stopped}, want: http.StatusConflict},
-		{name: "paused container", svc: &fakeContainers{get: paused}, want: http.StatusConflict},
-		{name: "exec fails", terms: &fakeTerminals{openErr: errors.New("boom")}, want: http.StatusBadGateway},
+		{name: "no session", noAuth: true, want: http.StatusUnauthorized, code: "unauthorized"},
+		{name: "foreign origin", mutate: func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, want: http.StatusForbidden, code: "origin_not_allowed"},
+		{name: "missing origin", mutate: func(r *http.Request) { r.Header.Del("Origin") }, want: http.StatusForbidden, code: "origin_not_allowed"},
+		{name: "not an upgrade", mutate: func(r *http.Request) { r.Header.Del("Upgrade") }, want: http.StatusUpgradeRequired, code: "upgrade_required"},
+		{name: "only cols", target: "/api/containers/abc/terminal?cols=80", want: http.StatusBadRequest, code: "invalid_request"},
+		{name: "zero rows", target: "/api/containers/abc/terminal?cols=80&rows=0", want: http.StatusBadRequest, code: "invalid_request"},
+		{name: "huge cols", target: "/api/containers/abc/terminal?cols=5000&rows=40", want: http.StatusBadRequest, code: "invalid_request"},
+		{name: "not a number", target: "/api/containers/abc/terminal?cols=x&rows=40", want: http.StatusBadRequest, code: "invalid_request"},
+		{name: "unknown container", svc: &fakeContainers{err: containers.ErrNotFound}, want: http.StatusNotFound, code: "container_not_found"},
+		{name: "stopped container", svc: &fakeContainers{get: stopped}, want: http.StatusConflict, code: "container_not_running"},
+		{name: "paused container", svc: &fakeContainers{get: paused}, want: http.StatusConflict, code: "container_not_running"},
+		{name: "exec fails", terms: &fakeTerminals{openErr: errors.New("boom")}, want: http.StatusBadGateway, code: "shell_failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, terms := tc.svc, tc.terms
@@ -161,8 +162,8 @@ func TestTerminalRejectionsHappenBeforeUpgrade(t *testing.T) {
 			if rec.Code != tc.want {
 				t.Fatalf("status = %d, want %d (body %s)", rec.Code, tc.want, rec.Body)
 			}
-			if !strings.Contains(rec.Header().Get("Content-Type"), "application/json") {
-				t.Errorf("Content-Type = %q", rec.Header().Get("Content-Type"))
+			if code, _ := decodeError(t, rec); code != tc.code {
+				t.Errorf("code = %q, want %q", code, tc.code)
 			}
 			if n := terms.openCount(); n != 0 {
 				t.Errorf("opened %d shells", n)

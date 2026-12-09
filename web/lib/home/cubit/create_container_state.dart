@@ -3,7 +3,19 @@ part of 'create_container_cubit.dart';
 enum CreateContainerStatus { initial, inProgress, success, failure }
 
 /// Why creating the container failed.
-enum CreateContainerError { conflict, invalid, network, unauthorized, unknown }
+enum CreateContainerError {
+  conflict,
+  invalid,
+
+  /// The image does not exist, or the registry requires credentials for it.
+  imageNotFound,
+
+  /// The image could not be pulled: a registry or network error.
+  imagePull,
+  network,
+  unauthorized,
+  unknown,
+}
 
 final class CreateContainerState extends Equatable {
   const new({

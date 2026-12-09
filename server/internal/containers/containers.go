@@ -29,6 +29,23 @@ const (
 	WorkloadsNetwork = "termote-workloads"
 )
 
+// ImageError is returned when an image cannot be pulled. It wraps
+// ErrImageNotFound or ErrImagePull.
+type ImageError struct {
+	Image string
+	Err   error
+}
+
+func (e *ImageError) Error() string { return fmt.Sprintf("image %q: %v", e.Image, e.Err) }
+
+// Unwrap returns the underlying error.
+func (e *ImageError) Unwrap() error { return e.Err }
+
+// pullTimeout bounds an image pull. Pulls are detached from the request, so a
+// client that gives up on a slow create does not waste a partial download:
+// the image is then ready when the user tries again.
+const pullTimeout = 30 * time.Minute
+
 // Status values reported for containers.
 const (
 	StatusRunning = "running"
@@ -41,8 +58,12 @@ var (
 	ErrNameConflict = errors.New("a container with this name already exists")
 	ErrInvalidName  = errors.New("invalid container name: use 2-63 letters, digits, '_', '.' or '-', starting with a letter or digit")
 	ErrInvalidImage = errors.New("invalid image reference")
-	// ErrImagePull wraps failures to pull a missing image (unknown image,
-	// registry unreachable, authentication required...).
+	// ErrImageNotFound wraps pull failures where the registry reports that
+	// the image does not exist or refuses access to it: the user's mistake.
+	// Errors wrapping it are *ImageError.
+	ErrImageNotFound = errors.New("image not found")
+	// ErrImagePull wraps other failures to pull a missing image, such as
+	// registry or network errors. Errors wrapping it are *ImageError.
 	ErrImagePull = errors.New("pull image")
 	// ErrStart wraps failures to start a newly created container, most often
 	// because the image has no sleep binary.
@@ -332,15 +353,29 @@ func (s *Service) ensureImage(ctx context.Context, image string) error {
 	}
 
 	s.logger.Info("pulling image", slog.String("image", image))
-	resp, err := s.docker.ImagePull(ctx, image, client.ImagePullOptions{})
+	start := time.Now()
+	pullCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pullTimeout)
+	defer cancel()
+	resp, err := s.docker.ImagePull(pullCtx, image, client.ImagePullOptions{})
 	if err != nil {
-		return fmt.Errorf("%w %q: %w", ErrImagePull, image, err)
+		return pullError(image, err)
 	}
 	defer resp.Close()
-	if err := resp.Wait(ctx); err != nil {
-		return fmt.Errorf("%w %q: %w", ErrImagePull, image, err)
+	if err := resp.Wait(pullCtx); err != nil {
+		return pullError(image, err)
 	}
+	s.logger.Info("image pulled", slog.String("image", image), slog.Duration("duration", time.Since(start)))
 	return nil
+}
+
+// pullError classifies a pull failure. Docker answers 404 both for unknown
+// images and for private ones pulled without credentials.
+func pullError(image string, err error) error {
+	kind := ErrImagePull
+	if cerrdefs.IsNotFound(err) || cerrdefs.IsUnauthorized(err) || cerrdefs.IsPermissionDenied(err) {
+		kind = ErrImageNotFound
+	}
+	return &ImageError{Image: image, Err: fmt.Errorf("%w: %w", kind, err)}
 }
 
 // ensureNetwork creates the workloads network if it does not exist. Compose

@@ -150,39 +150,54 @@ void main() {
     });
 
     group('errors', () {
-      test('throws ServerException with the error message', () {
-        stubGet(http.Response('{"error":"boom"}', 500));
+      test('throws ServerException with the error code and message', () {
+        stubGet(
+          http.Response(
+            '{"error":{"code":"internal_error","message":"boom"}}',
+            500,
+          ),
+        );
         expect(
           client.me,
           throwsA(
             isA<ServerException>()
                 .having((e) => e.statusCode, 'statusCode', 500)
+                .having((e) => e.code, 'code', 'internal_error')
                 .having((e) => e.message, 'message', 'boom'),
           ),
         );
       });
 
-      test('throws ServerException without message for non-json body', () {
+      test('throws ServerException without details for non-json body', () {
         stubGet(http.Response('Bad Gateway', 502));
         expect(
           client.me,
           throwsA(
             isA<ServerException>()
                 .having((e) => e.statusCode, 'statusCode', 502)
+                .having((e) => e.code, 'code', isNull)
                 .having((e) => e.message, 'message', isNull),
           ),
         );
       });
 
-      test('throws ServerException without message for unexpected json', () {
-        stubGet(http.Response('{"error":42}', 500));
-        expect(
-          client.me,
-          throwsA(
-            isA<ServerException>().having((e) => e.message, 'message', isNull),
-          ),
-        );
-      });
+      for (final body in [
+        '[]',
+        '{"error":"boom"}',
+        '{"error":{"code":1,"message":false}}',
+      ]) {
+        test('throws ServerException without details for $body', () {
+          stubGet(http.Response(body, 500));
+          expect(
+            client.me,
+            throwsA(
+              isA<ServerException>()
+                  .having((e) => e.code, 'code', isNull)
+                  .having((e) => e.message, 'message', isNull),
+            ),
+          );
+        });
+      }
 
       test('throws NetworkException when the request fails', () {
         final error = http.ClientException('offline');
@@ -194,6 +209,35 @@ void main() {
             isA<NetworkException>().having((e) => e.error, 'error', error),
           ),
         );
+      });
+    });
+
+    group('sessionExpired', () {
+      test('emits when a request answers 401', () async {
+        stubGet(http.Response('', 401));
+        final emitted = expectLater(client.sessionExpired, emits(null));
+        await expectLater(client.me, throwsA(isA<UnauthorizedException>()));
+        await emitted;
+      });
+
+      test('does not emit when a login answers 401', () async {
+        stubPost(http.Response('', 401));
+        var count = 0;
+        final subscription = client.sessionExpired.listen((_) => count++);
+        await expectLater(
+          () => client.login(username: 'alice', password: 'wrong'),
+          throwsA(isA<UnauthorizedException>()),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(count, isZero);
+        await subscription.cancel();
+      });
+
+      test('does not emit after dispose', () async {
+        stubGet(http.Response('', 401));
+        await client.dispose();
+        await expectLater(client.me, throwsA(isA<UnauthorizedException>()));
+        expect(await client.sessionExpired.isEmpty, isTrue);
       });
     });
   });

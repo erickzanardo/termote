@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:authentication_repository/authentication_repository.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:termote_api_client/termote_api_client.dart';
@@ -12,14 +14,21 @@ void main() {
     const user = User(username: username);
 
     late TermoteApiClient apiClient;
+    late StreamController<void> sessionExpired;
     late AuthenticationRepository repository;
 
     setUp(() {
       apiClient = _MockTermoteApiClient();
+      sessionExpired = StreamController<void>.broadcast();
+      when(() => apiClient.sessionExpired)
+          .thenAnswer((_) => sessionExpired.stream);
       repository = AuthenticationRepository(apiClient: apiClient);
     });
 
-    tearDown(() => repository.dispose());
+    tearDown(() async {
+      await repository.dispose();
+      await sessionExpired.close();
+    });
 
     void stubLogin() {
       when(() => apiClient.login(username: username, password: password))
@@ -225,6 +234,27 @@ void main() {
           },
         );
       }
+    });
+
+    group('session expiry', () {
+      test('signs the user out when the api reports it', () async {
+        stubLogin();
+        await logIn();
+
+        final expectation = expectLater(
+          repository.status,
+          emitsInOrder([AuthStatus.authenticated, AuthStatus.unauthenticated]),
+        );
+        sessionExpired.add(null);
+        await expectation;
+        expect(repository.currentStatus, equals(AuthStatus.unauthenticated));
+        expect(repository.currentUser, isNull);
+      });
+
+      test('stops listening once disposed', () async {
+        await repository.dispose();
+        expect(sessionExpired.hasListener, isFalse);
+      });
     });
   });
 }

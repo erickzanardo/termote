@@ -111,6 +111,7 @@ class ContainersBloc extends Bloc<ContainersEvent, ContainersState> {
         ContainerNotFoundFailure() => ContainersError.notFound,
         ContainerNameConflictFailure() ||
         InvalidContainerFailure() ||
+        ContainerImageFailure() ||
         ContainersUnknownFailure() => ContainersError.unknown,
       };
 }

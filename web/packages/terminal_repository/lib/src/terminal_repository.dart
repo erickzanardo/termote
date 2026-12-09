@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:terminal_repository/terminal_repository.dart';
 import 'package:termote_api_client/termote_api_client.dart';
 
@@ -16,6 +18,10 @@ class TerminalRepository {
   ///
   /// Each call starts a new shell. Throws a [TerminalConnectionFailure] when
   /// the connection cannot be established.
+  ///
+  /// When the connection fails, or later drops, the session is checked, so
+  /// an expired session is reported through the API client and the user can
+  /// be sent back to the login page.
   Future<TerminalSession> openSession(
     String containerId, {
     int? cols,
@@ -27,6 +33,14 @@ class TerminalRepository {
     } on TermoteApiException catch (error) {
       throw TerminalConnectionFailure(error);
     }
-    return TerminalSession(channel);
+    final session = TerminalSession(channel);
+    unawaited(
+      session.closed.then((closure) async {
+        if (closure.reason == TerminalCloseReason.connectionLost) {
+          await _client.checkSession();
+        }
+      }),
+    );
+    return session;
   }
 }

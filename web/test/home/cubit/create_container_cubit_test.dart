@@ -171,6 +171,16 @@ void main() {
         'invalid image',
       ),
       (const InvalidContainerFailure('e'), CreateContainerError.invalid, null),
+      (
+        const ContainerImageFailure('e', notFound: true, message: 'no image'),
+        CreateContainerError.imageNotFound,
+        'no image',
+      ),
+      (
+        const ContainerImageFailure('e', notFound: false),
+        CreateContainerError.imagePull,
+        null,
+      ),
       (const ContainersNetworkFailure('e'), CreateContainerError.network, null),
       (
         const ContainersUnauthorizedFailure('e'),

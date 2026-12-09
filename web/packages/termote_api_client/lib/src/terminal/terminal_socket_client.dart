@@ -22,12 +22,17 @@ typedef WebSocketChannelFactory = WebSocketChannel Function(Uri uri);
 /// {@endtemplate}
 class TerminalSocketClient {
   /// {@macro terminal_socket_client}
-  new({Uri? baseUrl, WebSocketChannelFactory? channelFactory})
+  ///
+  /// When an `apiClient` is given, a failed connection checks the session
+  /// through it, so an expired session is told apart from other failures and
+  /// reported on [TermoteApiClient.sessionExpired].
+  new({Uri? baseUrl, WebSocketChannelFactory? channelFactory, this._apiClient})
     : _baseUrl = _normalize(baseUrl ?? _pageOrigin()),
       _channelFactory = channelFactory ?? WebSocketChannel.connect;
 
   final Uri _baseUrl;
   final WebSocketChannelFactory _channelFactory;
+  final TermoteApiClient? _apiClient;
 
   static Uri _pageOrigin() {
     final page = Uri.base;
@@ -63,10 +68,11 @@ class TerminalSocketClient {
   ///
   /// [cols] and [rows] set the initial size of the terminal.
   ///
-  /// Throws a [NetworkException] when the connection cannot be established.
-  /// Browsers do not expose the HTTP status of a refused upgrade, so a missing
-  /// session, an unknown or stopped container and an unreachable server all
-  /// fail the same way.
+  /// Throws an [UnauthorizedException] when the session has expired, and a
+  /// [NetworkException] when the connection cannot be established for any
+  /// other reason. Browsers do not expose the HTTP status of a refused
+  /// upgrade: without an `apiClient` to check the session with, a missing
+  /// session also fails with a [NetworkException].
   Future<WebSocketChannel> connect(
     String containerId, {
     int? cols,
@@ -78,7 +84,27 @@ class TerminalSocketClient {
       await channel.ready;
       return channel;
     } on Exception catch (error) {
+      if (!await checkSession()) throw const UnauthorizedException();
       throw NetworkException(error);
     }
+  }
+
+  /// Checks the session after the terminal connection failed or dropped.
+  ///
+  /// Resolves to `false` only when the server reports that the session is no
+  /// longer valid, which [TermoteApiClient.sessionExpired] also reports. Any
+  /// other outcome, including the server being unreachable, or having no
+  /// `apiClient` to check with, resolves to `true`.
+  Future<bool> checkSession() async {
+    final apiClient = _apiClient;
+    if (apiClient == null) return true;
+    try {
+      await apiClient.me();
+    } on UnauthorizedException {
+      return false;
+    } on TermoteApiException {
+      // Unknown: assume the session is still valid.
+    }
+    return true;
   }
 }

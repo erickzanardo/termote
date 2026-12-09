@@ -48,8 +48,13 @@ func doReq(t *testing.T, h http.Handler, r *http.Request) *httptest.ResponseReco
 // loginCookie logs in through the router and returns the session cookie.
 func loginCookie(t *testing.T, h http.Handler) *http.Cookie {
 	t.Helper()
+	return loginWith(t, h, "pw")
+}
+
+func loginWith(t *testing.T, h http.Handler, password string) *http.Cookie {
+	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/auth/login",
-		strings.NewReader(`{"username":"admin","password":"pw"}`))
+		strings.NewReader(`{"username":"admin","password":"`+password+`"}`))
 	rec := doReq(t, h, r)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("login: status = %d, body %s", rec.Code, rec.Body)
@@ -67,6 +72,71 @@ func authed(t *testing.T, method, target string, c *http.Cookie) *http.Request {
 	r := httptest.NewRequestWithContext(t.Context(), method, target, nil)
 	r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
 	return r
+}
+
+// decodeError checks that rec holds a JSON error body and returns its code and
+// message.
+func decodeError(t *testing.T, rec *httptest.ResponseRecorder) (code, message string) {
+	t.Helper()
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", ct)
+	}
+	var body struct {
+		Error *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Error == nil || body.Error.Code == "" || body.Error.Message == "" {
+		t.Fatalf("not an error body: %s", rec.Body)
+	}
+	return body.Error.Code, body.Error.Message
+}
+
+func TestErrorFormat(t *testing.T) {
+	h := newTestRouter()
+	for _, tc := range []struct {
+		name   string
+		req    *http.Request
+		status int
+		code   string
+	}{
+		{"no session", httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/auth/me", nil), http.StatusUnauthorized, "unauthorized"},
+		{"login wrong method", httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/auth/login", nil), http.StatusMethodNotAllowed, "method_not_allowed"},
+		{"login bad body", httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/auth/login", strings.NewReader("x")), http.StatusBadRequest, "invalid_request"},
+		{"login wrong password", httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"admin","password":"no"}`)), http.StatusUnauthorized, "invalid_credentials"},
+	} {
+		rec := doReq(t, h, tc.req)
+		if rec.Code != tc.status {
+			t.Errorf("%s: status = %d, want %d", tc.name, rec.Code, tc.status)
+		}
+		if code, _ := decodeError(t, rec); code != tc.code {
+			t.Errorf("%s: code = %q, want %q", tc.name, code, tc.code)
+		}
+	}
+}
+
+func TestRequestLogOmitsSecrets(t *testing.T) {
+	var logs strings.Builder
+	h := NewRouter(Options{
+		Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+		Static: fstest.MapFS{"index.html": {Data: []byte(indexHTML)}},
+		Auth:   auth.New(auth.Options{Username: "admin", Password: "pw-secret", SecureCookie: true}),
+	})
+	c := loginWith(t, h, "pw-secret")
+	r := authed(t, http.MethodGet, "/api/auth/me?token=query-secret", c)
+	r.Header.Set("Authorization", "Bearer header-secret")
+	doReq(t, h, r)
+
+	out := logs.String()
+	for _, secret := range []string{"pw-secret", c.Value, "query-secret", "header-secret"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("log contains %q:\n%s", secret, out)
+		}
+	}
+	if !strings.Contains(out, `"path":"/api/auth/me"`) || !strings.Contains(out, `"status":200`) {
+		t.Errorf("request not logged:\n%s", out)
+	}
 }
 
 func TestHealth(t *testing.T) {
@@ -102,6 +172,9 @@ func TestUnknownAPIPathIsJSON404(t *testing.T) {
 	rec := doReq(t, h, authed(t, http.MethodGet, "/api/nope", loginCookie(t, h)))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rec.Code)
+	}
+	if code, _ := decodeError(t, rec); code != "not_found" {
+		t.Fatalf("code = %q, want not_found", code)
 	}
 	if strings.Contains(rec.Body.String(), indexHTML) {
 		t.Fatal("API 404 must not fall back to index.html")

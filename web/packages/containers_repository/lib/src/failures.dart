@@ -13,6 +13,7 @@ sealed class ContainersFailure implements Exception {
     final name = switch (this) {
       ContainerNameConflictFailure() => 'ContainerNameConflictFailure',
       InvalidContainerFailure() => 'InvalidContainerFailure',
+      ContainerImageFailure() => 'ContainerImageFailure',
       ContainerNotFoundFailure() => 'ContainerNotFoundFailure',
       ContainersUnauthorizedFailure() => 'ContainersUnauthorizedFailure',
       ContainersNetworkFailure() => 'ContainersNetworkFailure',
@@ -38,6 +39,21 @@ final class InvalidContainerFailure extends ContainersFailure {
   const new(super.error, {this.message});
 
   /// The reason given by the API, when present.
+  final String? message;
+}
+
+/// {@template container_image_failure}
+/// Thrown when creating a container whose image cannot be pulled.
+/// {@endtemplate}
+final class ContainerImageFailure extends ContainersFailure {
+  /// {@macro container_image_failure}
+  const new(super.error, {required this.notFound, this.message});
+
+  /// Whether the image does not exist or needs registry credentials, as
+  /// opposed to a registry or network error.
+  final bool notFound;
+
+  /// The reason given by the API, naming the image, when present.
   final String? message;
 }
 

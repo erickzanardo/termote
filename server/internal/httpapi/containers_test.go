@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -162,15 +163,23 @@ func TestContainersErrors(t *testing.T) {
 	cases := []struct {
 		err    error
 		status int
+		code   string
 		msg    string
 	}{
-		{containers.ErrNotFound, http.StatusNotFound, "container not found"},
-		{containers.ErrNameConflict, http.StatusConflict, containers.ErrNameConflict.Error()},
-		{containers.ErrInvalidName, http.StatusBadRequest, containers.ErrInvalidName.Error()},
-		{containers.ErrInvalidImage, http.StatusBadRequest, containers.ErrInvalidImage.Error()},
-		{containers.ErrImagePull, http.StatusBadGateway, "could not pull image"},
-		{containers.ErrStart, http.StatusBadGateway, "container failed to start; the image must provide a sleep binary"},
-		{errors.New("secret /var/lib/docker detail"), http.StatusBadGateway, "docker operation failed"},
+		{containers.ErrNotFound, http.StatusNotFound, "container_not_found", "container not found"},
+		{containers.ErrNameConflict, http.StatusConflict, "name_conflict", containers.ErrNameConflict.Error()},
+		{containers.ErrInvalidName, http.StatusBadRequest, "invalid_name", containers.ErrInvalidName.Error()},
+		{containers.ErrInvalidImage, http.StatusBadRequest, "invalid_image", containers.ErrInvalidImage.Error()},
+		{
+			&containers.ImageError{Image: "nope:1", Err: fmt.Errorf("%w: secret detail", containers.ErrImageNotFound)},
+			http.StatusUnprocessableEntity, "image_not_found", `image "nope:1" not found, or it requires registry credentials`,
+		},
+		{
+			&containers.ImageError{Image: "ubuntu:24.04", Err: fmt.Errorf("%w: secret detail", containers.ErrImagePull)},
+			http.StatusBadGateway, "image_pull_failed", `could not pull image "ubuntu:24.04"`,
+		},
+		{containers.ErrStart, http.StatusBadGateway, "container_start_failed", "container failed to start; the image must provide a sleep binary"},
+		{errors.New("secret /var/lib/docker detail"), http.StatusBadGateway, "docker_error", "docker operation failed"},
 	}
 	for _, tc := range cases {
 		h := newContainersRouter(&fakeContainers{err: tc.err})
@@ -179,10 +188,9 @@ func TestContainersErrors(t *testing.T) {
 		if rec.Code != tc.status {
 			t.Errorf("%v: status = %d, want %d", tc.err, rec.Code, tc.status)
 		}
-		var body map[string]string
-		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		if body["error"] != tc.msg {
-			t.Errorf("%v: error = %q, want %q", tc.err, body["error"], tc.msg)
+		code, msg := decodeError(t, rec)
+		if code != tc.code || msg != tc.msg {
+			t.Errorf("%v: error = %q %q, want %q %q", tc.err, code, msg, tc.code, tc.msg)
 		}
 	}
 }

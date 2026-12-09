@@ -104,6 +104,10 @@ void main() {
         (const ContainersUnknownFailure('e'), ContainersError.unknown),
         (const ContainerNameConflictFailure('e'), ContainersError.unknown),
         (const InvalidContainerFailure('e'), ContainersError.unknown),
+        (
+          const ContainerImageFailure('e', notFound: true),
+          ContainersError.unknown,
+        ),
       ]) {
         blocTest<ContainersBloc, ContainersState>(
           'fails with $error on $failure',
