@@ -1,0 +1,21 @@
+# Caddy obtains and renews certificates for TERMOTE_DOMAIN automatically.
+# Use TERMOTE_DOMAIN=localhost to test locally with Caddy's internal CA.
+{$TERMOTE_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		# Cross-origin isolation lets Flutter's Skwasm renderer run multi-threaded.
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Embedder-Policy "require-corp"
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	# reverse_proxy passes WebSocket upgrades through transparently; flush
+	# immediately so terminal output is not buffered.
+	reverse_proxy termote:8080 {
+		flush_interval -1
+	}
+}

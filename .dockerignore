@@ -1,0 +1,24 @@
+# Only what the Dockerfile needs goes into the build context.
+**/.git
+**/.DS_Store
+.env
+.env.*
+!.env.example
+docs/
+
+# Flutter / Dart
+web/build/
+web/**/build/
+web/.dart_tool/
+web/**/.dart_tool/
+web/.idea/
+web/.vscode/
+web/coverage/
+web/**/coverage/
+web/.flutter-plugins
+web/.flutter-plugins-dependencies
+
+# Go
+server/static/
+server/coverage*
+server/*.out
