@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
 
@@ -26,6 +27,10 @@ type fakeDocker struct {
 	resizes   []client.ExecResizeOptions
 	inspects  int
 
+	containerEnv []string
+	inspectedIDs []string
+	containerErr error
+
 	createErr error
 	attachErr error
 	// inspect answers ExecInspect calls in order; the last one repeats.
@@ -33,6 +38,18 @@ type fakeDocker struct {
 	inspectErr error
 
 	peer net.Conn
+}
+
+func (d *fakeDocker) ContainerInspect(_ context.Context, containerID string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inspectedIDs = append(d.inspectedIDs, containerID)
+	if d.containerErr != nil {
+		return client.ContainerInspectResult{}, d.containerErr
+	}
+	var res client.ContainerInspectResult
+	res.Container.Config = &container.Config{Env: d.containerEnv}
+	return res, nil
 }
 
 func (d *fakeDocker) ExecCreate(_ context.Context, containerID string, opts client.ExecCreateOptions) (client.ExecCreateResult, error) {
@@ -154,7 +171,7 @@ func TestOpenShell(t *testing.T) {
 	if !create.TTY || !create.AttachStdin || !create.AttachStdout || !create.AttachStderr {
 		t.Errorf("exec options = %+v", create)
 	}
-	if !slices.Equal(create.Env, []string{"TERM=xterm-256color"}) {
+	if !slices.Equal(create.Env, []string{"TERM=xterm-256color", "LANG=C.UTF-8"}) {
 		t.Errorf("env = %v", create.Env)
 	}
 	if !slices.Equal(create.Cmd, []string{"/bin/sh", "-c", shellScript}) {
@@ -164,7 +181,7 @@ func TestOpenShell(t *testing.T) {
 	if create.ConsoleSize != wantConsole || !d.attach.TTY || d.attach.ConsoleSize != wantConsole {
 		t.Errorf("console: create %+v, attach %+v", create.ConsoleSize, *d.attach)
 	}
-	if d.createIDs[0] != "ctr" {
+	if d.createIDs[0] != "ctr" || !slices.Equal(d.inspectedIDs, []string{"ctr"}) {
 		t.Errorf("container = %q", d.createIDs[0])
 	}
 	if got := sh.(*dockerShell).pid; got != 42 {
@@ -192,6 +209,34 @@ func TestOpenShell(t *testing.T) {
 	}
 }
 
+func TestOpenShellKeepsImageLocale(t *testing.T) {
+	for _, env := range [][]string{
+		{"PATH=/bin", "LANG=pt_BR.UTF-8"},
+		{"LC_ALL=en_US.UTF-8"},
+		{"LANG=", "LC_ALL=C.UTF-8"},
+	} {
+		t.Run(strings.Join(env, ","), func(t *testing.T) {
+			d := &fakeDocker{containerEnv: env, inspect: []client.ExecInspectResult{exited3}}
+			sh, _, err := openWithPeer(t, d, Size{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sh.Close()
+			if got := d.creates[0].Env; !slices.Equal(got, []string{"TERM=xterm-256color"}) {
+				t.Errorf("env = %v; the image's locale should win", got)
+			}
+		})
+	}
+}
+
+func TestShellEnvAddsLocale(t *testing.T) {
+	for _, env := range [][]string{nil, {"PATH=/bin", "LANGUAGE=pt", "LC_CTYPE=C"}, {"LANG=", "LC_ALL="}} {
+		if got := shellEnv(env); !slices.Equal(got, []string{"TERM=xterm-256color", "LANG=C.UTF-8"}) {
+			t.Errorf("shellEnv(%v) = %v", env, got)
+		}
+	}
+}
+
 func TestOpenShellWithoutSize(t *testing.T) {
 	d := &fakeDocker{inspect: []client.ExecInspectResult{exited3}}
 	sh, _, err := openWithPeer(t, d, Size{})
@@ -208,6 +253,10 @@ func TestOpenShellDockerErrors(t *testing.T) {
 	boom := errors.New("boom")
 	if _, err := OpenShell(t.Context(), &fakeDocker{createErr: boom}, "ctr", Size{}); !errors.Is(err, boom) {
 		t.Errorf("create error: %v", err)
+	}
+	d := &fakeDocker{containerErr: boom}
+	if _, err := OpenShell(t.Context(), d, "ctr", Size{}); !errors.Is(err, boom) || len(d.creates) != 0 {
+		t.Errorf("inspect error: %v, %d execs created", err, len(d.creates))
 	}
 	if _, err := OpenShell(t.Context(), &fakeDocker{attachErr: boom}, "ctr", Size{}); !errors.Is(err, boom) {
 		t.Errorf("attach error: %v", err)
