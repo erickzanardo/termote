@@ -1,0 +1,7 @@
+{
+    "@@locale": "es",
+    "appTitle": "Termote",
+    "loginPageTitle": "Iniciar sesión",
+    "homePageTitle": "Contenedores",
+    "terminalPageTitle": "Terminal: {containerId}"
+}

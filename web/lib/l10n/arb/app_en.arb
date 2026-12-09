@@ -1,0 +1,24 @@
+{
+    "@@locale": "en",
+    "appTitle": "Termote",
+    "@appTitle": {
+        "description": "Application title"
+    },
+    "loginPageTitle": "Login",
+    "@loginPageTitle": {
+        "description": "Title of the login page"
+    },
+    "homePageTitle": "Containers",
+    "@homePageTitle": {
+        "description": "Title of the home page"
+    },
+    "terminalPageTitle": "Terminal: {containerId}",
+    "@terminalPageTitle": {
+        "description": "Title of the terminal page",
+        "placeholders": {
+            "containerId": {
+                "type": "String"
+            }
+        }
+    }
+}
