@@ -1,6 +1,14 @@
+import 'package:authentication_repository/authentication_repository.dart';
+import 'package:http/http.dart' as http;
 import 'package:termote/app/app.dart';
 import 'package:termote/bootstrap.dart';
+import 'package:termote_api_client/termote_api_client.dart';
 
 Future<void> main() async {
-  await bootstrap(() => const App());
+  await bootstrap(() {
+    final apiClient = TermoteApiClient(httpClient: http.Client());
+    return App(
+      authenticationRepository: AuthenticationRepository(apiClient: apiClient),
+    );
+  });
 }

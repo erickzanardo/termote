@@ -8,15 +8,21 @@ environment:
   flutter: ^3.47.0
 
 dependencies:
+  authentication_repository:
+    path: packages/authentication_repository
   bloc: ^9.2.1
+  equatable: ^3.0.0
   flutter:
     sdk: flutter
   flutter_bloc: ^9.1.1
   flutter_localizations:
     sdk: flutter
   go_router: ^18.2.0
+  http: ^1.6.0
   intl: ^0.20.2
   material_ui: ^1.1.1
+  termote_api_client:
+    path: packages/termote_api_client
 
 dev_dependencies:
   bloc_lint: ^0.4.2

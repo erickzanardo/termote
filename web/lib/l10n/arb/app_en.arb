@@ -20,5 +20,37 @@
                 "type": "String"
             }
         }
+    },
+    "logoutButtonTooltip": "Log out",
+    "@logoutButtonTooltip": {
+        "description": "Tooltip of the button that signs the user out"
+    },
+    "loginUsernameLabel": "Username",
+    "@loginUsernameLabel": {
+        "description": "Label of the username field on the login page"
+    },
+    "loginPasswordLabel": "Password",
+    "@loginPasswordLabel": {
+        "description": "Label of the password field on the login page"
+    },
+    "loginSubmitButton": "Log in",
+    "@loginSubmitButton": {
+        "description": "Label of the login page submit button"
+    },
+    "loginInvalidCredentialsError": "Invalid username or password.",
+    "@loginInvalidCredentialsError": {
+        "description": "Shown when logging in with wrong credentials"
+    },
+    "loginTooManyAttemptsError": "Too many login attempts. Try again later.",
+    "@loginTooManyAttemptsError": {
+        "description": "Shown when login is rate limited"
+    },
+    "loginNetworkError": "Could not reach the server. Check your connection.",
+    "@loginNetworkError": {
+        "description": "Shown when the server cannot be reached"
+    },
+    "loginServerError": "Something went wrong. Please try again.",
+    "@loginServerError": {
+        "description": "Shown when the server fails to log in"
     }
 }
