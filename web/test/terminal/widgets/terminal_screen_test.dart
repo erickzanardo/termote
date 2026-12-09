@@ -83,6 +83,38 @@ void main() {
       expect(screenOf(tester), contains('from the new stream'));
     });
 
+    testWidgets('resets the terminal modes for a new stream', (tester) async {
+      await tester.pumpWidget(buildSubject());
+      output.add(
+        'before\r\nprompt\$ '
+        '\x1b[?1049h\x1b[?1h\x1b[?66h\x1b[?1002h\x1b[?1006h\x1b[?1004h'
+        '\x1b[?2004h\x1b[?25l\x1b[2;5r',
+      );
+      await tester.pump();
+      final terminal = terminalOf(tester);
+      expect(terminal.isUsingAltBuffer, isTrue);
+      expect(terminal.cursorKeysMode, isTrue);
+      expect(terminal.bracketedPasteMode, isTrue);
+      final other = StreamController<String>();
+      addTearDown(other.close);
+
+      await tester.pumpWidget(buildSubject(stream: other.stream));
+
+      expect(terminal.isUsingAltBuffer, isFalse);
+      expect(terminal.cursorKeysMode, isFalse);
+      expect(terminal.appKeypadMode, isFalse);
+      expect(terminal.mouseMode, xterm.MouseMode.none);
+      expect(terminal.mouseReportMode, xterm.MouseReportMode.normal);
+      expect(terminal.reportFocusMode, isFalse);
+      expect(terminal.bracketedPasteMode, isFalse);
+      expect(terminal.cursorVisibleMode, isTrue);
+      expect(terminal.buffer.marginTop, 0);
+      expect(terminal.buffer.marginBottom, terminal.viewHeight - 1);
+      // The old screen is kept, and the new shell starts on a fresh line.
+      expect(screenOf(tester), contains('before'));
+      expect(terminal.buffer.cursorX, 0);
+    });
+
     testWidgets('switches Option to Meta on macOS', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       await tester.pumpWidget(buildSubject());

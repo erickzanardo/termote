@@ -67,6 +67,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     super.didUpdateWidget(oldWidget);
     if (widget.output != oldWidget.output) {
       unawaited(_subscription.cancel());
+      _resetModes();
       _subscription = widget.output.listen(_terminal.write);
     }
     if (widget.optionAsMeta != oldWidget.optionAsMeta) {
@@ -74,6 +75,14 @@ class _TerminalScreenState extends State<TerminalScreen> {
         optionAsMeta: widget.optionAsMeta,
       );
     }
+  }
+
+  /// Turns off what the previous shell switched on, such as the alternate
+  /// screen of `vim` or the mouse reporting of `htop`, so a new shell starts
+  /// from a sane terminal. The screen and scrollback are kept.
+  void _resetModes() {
+    _terminal.write(_resetModesSequence);
+    if (_terminal.buffer.cursorX != 0) _terminal.write('\r\n');
   }
 
   @override
@@ -93,6 +102,21 @@ class _TerminalScreenState extends State<TerminalScreen> {
     );
   }
 }
+
+/// DECRST/DECSET sequences restoring the default terminal modes.
+const _resetModesSequence =
+    '\x1b[?1049l' // main screen buffer
+    '\x1b[r' // no scroll region
+    '\x1b[0m' // default text attributes
+    '\x1b[?1l' // normal cursor keys
+    '\x1b[?66l' // normal keypad
+    '\x1b[?6l' // absolute cursor origin
+    '\x1b[?7h' // auto-wrap
+    '\x1b[?25h' // visible cursor
+    '\x1b[?1000l' // no mouse reporting
+    '\x1b[?1006l' // normal mouse report encoding
+    '\x1b[?1004l' // no focus reporting
+    '\x1b[?2004l'; // no bracketed paste
 
 /// Copy and paste shortcuts of the terminal on [platform].
 ///
