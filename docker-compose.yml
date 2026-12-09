@@ -14,15 +14,16 @@
 #            ports:
 #              - "127.0.0.1:8080:8080"
 #
-#   3. Your proxy must SET X-Forwarded-For to the real client address, not
-#      append to a value sent by the client. Termote rate-limits logins by the
-#      last X-Forwarded-For entry (TERMOTE_TRUST_PROXY below), so a proxy that
-#      forwards the header unchanged lets clients pick their own rate-limit
-#      bucket. Caddy does this correctly by default (nginx: use
-#      `proxy_set_header X-Forwarded-For $remote_addr;`, not
-#      `$proxy_add_x_forwarded_for`).
+#   3. Your proxy must put the real client address LAST in X-Forwarded-For.
+#      Termote rate-limits logins by the last entry (TERMOTE_TRUST_PROXY
+#      below). Setting the header or appending to it are both fine; only a
+#      proxy that forwards the client's header unchanged is unsafe, because
+#      clients could then pick their own rate-limit bucket. Caddy appends by
+#      default; for nginx, `$remote_addr` and `$proxy_add_x_forwarded_for`
+#      both work.
 #
 #   Never publish termote on a public interface: serve it over HTTPS only.
+#   See docs/SELF_HOSTING.md for the full guide and an nginx example.
 
 name: termote
 
