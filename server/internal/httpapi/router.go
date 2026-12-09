@@ -24,6 +24,9 @@ type Options struct {
 	// client-side routes.
 	Static fs.FS
 	Auth   *auth.Service
+	// Containers backs the /api/containers routes; they are not registered
+	// when nil.
+	Containers ContainerService
 	// DevCORSOrigin, when set, is allowed to call the API cross-origin with
 	// credentials. Meant for local development only.
 	DevCORSOrigin string
@@ -41,6 +44,9 @@ func NewRouter(opts Options) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("POST /api/auth/logout", opts.Auth.HandleLogout)
 	api.HandleFunc("GET /api/auth/me", opts.Auth.HandleMe)
+	if opts.Containers != nil {
+		containerHandlers{svc: opts.Containers, logger: opts.Logger}.register(api)
+	}
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})

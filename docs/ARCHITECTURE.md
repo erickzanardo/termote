@@ -75,12 +75,18 @@ TERMOTE_DEV_CORS_ORIGIN=           # e.g. http://localhost:3000 (localhost only)
 | POST | `/api/auth/login` | `{username, password}` → sets session cookie |
 | POST | `/api/auth/logout` | Clears the session |
 | GET | `/api/auth/me` | Used at app start to restore the session |
-| GET | `/api/containers` | Managed containers only |
-| POST | `/api/containers` | `{name, image}` → pulls the image if missing, creates and starts |
-| POST | `/api/containers/{id}/pause` | `docker stop` |
-| POST | `/api/containers/{id}/resume` | `docker start` |
-| DELETE | `/api/containers/{id}` | Force remove |
+| GET | `/api/containers` | Managed containers only → `[container]` |
+| POST | `/api/containers` | `{name, image?}` → pulls the image if missing, creates and starts → `201 container`, `409` on name conflict |
+| POST | `/api/containers/{id}/pause` | `docker stop` → `container` |
+| POST | `/api/containers/{id}/resume` | `docker start` → `container` |
+| DELETE | `/api/containers/{id}` | Force remove → `204` |
 | GET (WS) | `/api/containers/{id}/terminal` | Interactive shell |
+
+A `container` is `{id, name, image, status, created}`: `status` is `running`,
+`stopped` (created or exited), or Docker's state otherwise (`paused`,
+`restarting`, ...); `created` is an RFC 3339 timestamp. `{id}` accepts an ID,
+ID prefix or name. Containers without the `termote.managed=true` label answer
+`404` on every route. Errors are `{"error": "..."}`.
 
 ### Authentication
 

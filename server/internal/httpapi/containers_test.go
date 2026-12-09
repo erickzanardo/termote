@@ -1,0 +1,194 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/erickzanardo/termote/server/internal/auth"
+	"github.com/erickzanardo/termote/server/internal/containers"
+)
+
+type fakeContainers struct {
+	list      []containers.Container
+	err       error
+	gotName   string
+	gotImage  string
+	gotID     string
+	gotAction string
+}
+
+var sample = containers.Container{
+	ID: "abc", Name: "dev", Image: "ubuntu:24.04", Status: "running",
+	Created: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+}
+
+func (f *fakeContainers) List(context.Context) ([]containers.Container, error) {
+	return f.list, f.err
+}
+
+func (f *fakeContainers) Create(_ context.Context, name, image string) (containers.Container, error) {
+	f.gotName, f.gotImage = name, image
+	return sample, f.err
+}
+
+func (f *fakeContainers) Pause(_ context.Context, id string) (containers.Container, error) {
+	f.gotID, f.gotAction = id, "pause"
+	return sample, f.err
+}
+
+func (f *fakeContainers) Resume(_ context.Context, id string) (containers.Container, error) {
+	f.gotID, f.gotAction = id, "resume"
+	return sample, f.err
+}
+
+func (f *fakeContainers) Remove(_ context.Context, id string) error {
+	f.gotID, f.gotAction = id, "remove"
+	return f.err
+}
+
+func newContainersRouter(svc ContainerService) http.Handler {
+	return NewRouter(Options{
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Static:     fstest.MapFS{"index.html": {Data: []byte(indexHTML)}},
+		Auth:       auth.New(auth.Options{Username: "admin", Password: "pw", SecureCookie: true}),
+		Containers: svc,
+	})
+}
+
+func postCreate(t *testing.T, body string, c *http.Cookie) *http.Request {
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/containers", strings.NewReader(body))
+	r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+	return r
+}
+
+func TestContainersRequireAuth(t *testing.T) {
+	h := newContainersRouter(&fakeContainers{})
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/containers"},
+		{http.MethodPost, "/api/containers"},
+		{http.MethodPost, "/api/containers/abc/pause"},
+		{http.MethodPost, "/api/containers/abc/resume"},
+		{http.MethodDelete, "/api/containers/abc"},
+	} {
+		if rec := do(t, h, tc.method, tc.path); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s: status = %d, want 401", tc.method, tc.path, rec.Code)
+		}
+	}
+}
+
+func TestContainersList(t *testing.T) {
+	svc := &fakeContainers{list: []containers.Container{sample}}
+	h := newContainersRouter(svc)
+	c := loginCookie(t, h)
+
+	rec := doReq(t, h, authed(t, http.MethodGet, "/api/containers", c))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	want := `[{"id":"abc","name":"dev","image":"ubuntu:24.04","status":"running","created":"2026-01-02T03:04:05Z"}]`
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Fatalf("body = %s, want %s", got, want)
+	}
+}
+
+func TestContainersCreate(t *testing.T) {
+	svc := &fakeContainers{}
+	h := newContainersRouter(svc)
+	c := loginCookie(t, h)
+
+	rec := doReq(t, h, postCreate(t, `{"name":"dev","image":"alpine"}`, c))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if svc.gotName != "dev" || svc.gotImage != "alpine" {
+		t.Fatalf("Create(%q, %q)", svc.gotName, svc.gotImage)
+	}
+	var got containers.Container
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got != sample {
+		t.Fatalf("body = %s (%v)", rec.Body, err)
+	}
+
+	// image is optional.
+	rec = doReq(t, h, postCreate(t, `{"name":"dev"}`, c))
+	if rec.Code != http.StatusCreated || svc.gotImage != "" {
+		t.Fatalf("status = %d, image = %q", rec.Code, svc.gotImage)
+	}
+}
+
+func TestContainersCreateBadBody(t *testing.T) {
+	h := newContainersRouter(&fakeContainers{})
+	c := loginCookie(t, h)
+	for _, body := range []string{
+		"", "not json", `{"name":"a"} {}`, `{"name":1}`, `{"name":"a","extra":true}`,
+		`{"name":"` + strings.Repeat("a", 5000) + `"}`,
+	} {
+		rec := doReq(t, h, postCreate(t, body, c))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("body %.40q: status = %d, want 400", body, rec.Code)
+		}
+	}
+}
+
+func TestContainersErrors(t *testing.T) {
+	cases := []struct {
+		err    error
+		status int
+		msg    string
+	}{
+		{containers.ErrNotFound, http.StatusNotFound, "container not found"},
+		{containers.ErrNameConflict, http.StatusConflict, containers.ErrNameConflict.Error()},
+		{containers.ErrInvalidName, http.StatusBadRequest, containers.ErrInvalidName.Error()},
+		{containers.ErrInvalidImage, http.StatusBadRequest, containers.ErrInvalidImage.Error()},
+		{containers.ErrImagePull, http.StatusBadGateway, "could not pull image"},
+		{errors.New("secret /var/lib/docker detail"), http.StatusBadGateway, "docker operation failed"},
+	}
+	for _, tc := range cases {
+		h := newContainersRouter(&fakeContainers{err: tc.err})
+		c := loginCookie(t, h)
+		rec := doReq(t, h, postCreate(t, `{"name":"dev"}`, c))
+		if rec.Code != tc.status {
+			t.Errorf("%v: status = %d, want %d", tc.err, rec.Code, tc.status)
+		}
+		var body map[string]string
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if body["error"] != tc.msg {
+			t.Errorf("%v: error = %q, want %q", tc.err, body["error"], tc.msg)
+		}
+	}
+}
+
+func TestContainersActions(t *testing.T) {
+	for _, tc := range []struct {
+		method, path, action string
+		status               int
+	}{
+		{http.MethodPost, "/api/containers/abc/pause", "pause", http.StatusOK},
+		{http.MethodPost, "/api/containers/abc/resume", "resume", http.StatusOK},
+		{http.MethodDelete, "/api/containers/abc", "remove", http.StatusNoContent},
+	} {
+		svc := &fakeContainers{}
+		h := newContainersRouter(svc)
+		c := loginCookie(t, h)
+		rec := doReq(t, h, authed(t, tc.method, tc.path, c))
+		if rec.Code != tc.status {
+			t.Errorf("%s %s: status = %d, body %s", tc.method, tc.path, rec.Code, rec.Body)
+		}
+		if svc.gotID != "abc" || svc.gotAction != tc.action {
+			t.Errorf("%s %s: called %s(%q)", tc.method, tc.path, svc.gotAction, svc.gotID)
+		}
+
+		svc.err = containers.ErrNotFound
+		if rec := doReq(t, h, authed(t, tc.method, tc.path, c)); rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s not found: status = %d", tc.method, tc.path, rec.Code)
+		}
+	}
+}

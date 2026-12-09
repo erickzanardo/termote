@@ -1,0 +1,357 @@
+// Package containers manages the Docker containers Termote creates.
+//
+// Every container Termote creates carries the ManagedLabel. All operations
+// check for it, so the service never touches containers it did not create.
+package containers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"time"
+
+	cerrdefs "github.com/containerd/errdefs"
+	"github.com/distribution/reference"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
+)
+
+const (
+	// ManagedLabel marks containers (and the workloads network) created by
+	// Termote.
+	ManagedLabel = "termote.managed"
+	// WorkloadsNetwork is the network containers are attached to, isolated
+	// from the network the Termote server itself runs on.
+	WorkloadsNetwork = "termote-workloads"
+)
+
+// Status values reported for containers.
+const (
+	StatusRunning = "running"
+	StatusStopped = "stopped"
+)
+
+// Errors returned by the Service. Any other error is a Docker failure.
+var (
+	ErrNotFound     = errors.New("container not found")
+	ErrNameConflict = errors.New("a container with this name already exists")
+	ErrInvalidName  = errors.New("invalid container name: use 2-63 letters, digits, '_', '.' or '-', starting with a letter or digit")
+	ErrInvalidImage = errors.New("invalid image reference")
+	// ErrImagePull wraps failures to pull a missing image (unknown image,
+	// registry unreachable, authentication required...).
+	ErrImagePull = errors.New("pull image")
+)
+
+// Docker is the subset of the Docker client the Service uses. *client.Client
+// implements it; tests provide a fake.
+type Docker interface {
+	ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error)
+	ContainerInspect(ctx context.Context, containerID string, options client.ContainerInspectOptions) (client.ContainerInspectResult, error)
+	ContainerCreate(ctx context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error)
+	ContainerStart(ctx context.Context, containerID string, options client.ContainerStartOptions) (client.ContainerStartResult, error)
+	ContainerStop(ctx context.Context, containerID string, options client.ContainerStopOptions) (client.ContainerStopResult, error)
+	ContainerRemove(ctx context.Context, containerID string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
+	ImageInspect(ctx context.Context, imageID string, inspectOpts ...client.ImageInspectOption) (client.ImageInspectResult, error)
+	ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error)
+	NetworkInspect(ctx context.Context, networkID string, options client.NetworkInspectOptions) (client.NetworkInspectResult, error)
+	NetworkCreate(ctx context.Context, name string, options client.NetworkCreateOptions) (client.NetworkCreateResult, error)
+}
+
+var _ Docker = (*client.Client)(nil)
+
+// Container is a managed container as exposed by the API.
+type Container struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Image   string    `json:"image"`
+	Status  string    `json:"status"`
+	Created time.Time `json:"created"`
+}
+
+// Options configures the Service.
+type Options struct {
+	Docker       Docker
+	DefaultImage string
+	// Memory is the memory limit in bytes for new containers; 0 means none.
+	Memory int64
+	// CPUs is the CPU limit for new containers; 0 means none.
+	CPUs   float64
+	Logger *slog.Logger
+}
+
+// Service manages Termote's containers.
+type Service struct {
+	docker       Docker
+	defaultImage string
+	memory       int64
+	nanoCPUs     int64
+	logger       *slog.Logger
+}
+
+// New returns a Service.
+func New(opts Options) *Service {
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &Service{
+		docker:       opts.Docker,
+		defaultImage: opts.DefaultImage,
+		memory:       opts.Memory,
+		nanoCPUs:     int64(opts.CPUs * 1e9),
+		logger:       logger,
+	}
+}
+
+// nameRE matches the names Docker accepts, capped at 63 characters so a name
+// also works as a hostname.
+var nameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$`)
+
+// idRE matches what the API accepts as a container reference in URLs: an ID,
+// an ID prefix or a name.
+var idRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+// ValidName reports whether name is acceptable for a new container.
+func ValidName(name string) bool { return nameRE.MatchString(name) }
+
+// List returns the managed containers, running or not.
+func (s *Service) List(ctx context.Context) ([]Container, error) {
+	res, err := s.docker.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("label", ManagedLabel+"=true"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list containers: %w", err)
+	}
+	out := make([]Container, 0, len(res.Items))
+	for _, c := range res.Items {
+		// Defense in depth: never report a container without the label, even
+		// if the filter were ignored.
+		if c.Labels[ManagedLabel] != "true" {
+			continue
+		}
+		var name string
+		if len(c.Names) > 0 {
+			name = strings.TrimPrefix(c.Names[0], "/")
+		}
+		out = append(out, Container{
+			ID:      c.ID,
+			Name:    name,
+			Image:   c.Image,
+			Status:  status(c.State),
+			Created: time.Unix(c.Created, 0).UTC(),
+		})
+	}
+	return out, nil
+}
+
+// Get returns the managed container identified by id (an ID, ID prefix or
+// name), or ErrNotFound.
+func (s *Service) Get(ctx context.Context, id string) (Container, error) {
+	info, err := s.inspectManaged(ctx, id)
+	if err != nil {
+		return Container{}, err
+	}
+	return fromInspect(info), nil
+}
+
+// Create pulls image if needed, then creates and starts a managed container.
+// An empty image means the default image.
+func (s *Service) Create(ctx context.Context, name, image string) (Container, error) {
+	if !ValidName(name) {
+		return Container{}, ErrInvalidName
+	}
+	if image == "" {
+		image = s.defaultImage
+	}
+	if _, err := reference.ParseNormalizedNamed(image); err != nil {
+		return Container{}, fmt.Errorf("%w: %q", ErrInvalidImage, image)
+	}
+
+	if err := s.ensureImage(ctx, image); err != nil {
+		return Container{}, err
+	}
+	if err := s.ensureNetwork(ctx); err != nil {
+		return Container{}, err
+	}
+
+	init := true
+	created, err := s.docker.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Name: name,
+		Config: &container.Config{
+			Image:  image,
+			Cmd:    []string{"sleep", "infinity"},
+			Labels: map[string]string{ManagedLabel: "true"},
+		},
+		HostConfig: &container.HostConfig{
+			Init:        &init,
+			NetworkMode: container.NetworkMode(WorkloadsNetwork),
+			Resources: container.Resources{
+				Memory:   s.memory,
+				NanoCPUs: s.nanoCPUs,
+			},
+		},
+	})
+	if err != nil {
+		if cerrdefs.IsConflict(err) {
+			return Container{}, ErrNameConflict
+		}
+		return Container{}, fmt.Errorf("create container: %w", err)
+	}
+
+	if _, err := s.docker.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+		// Don't leave a half-created container behind. Use a fresh context:
+		// the request's may be what failed.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if _, rmErr := s.docker.ContainerRemove(cleanupCtx, created.ID, client.ContainerRemoveOptions{Force: true}); rmErr != nil {
+			s.logger.Error("remove container after failed start", slog.String("id", created.ID), slog.Any("error", rmErr))
+		}
+		return Container{}, fmt.Errorf("start container: %w", err)
+	}
+	s.logger.Info("container created", slog.String("id", created.ID), slog.String("name", name), slog.String("image", image))
+
+	return s.Get(ctx, created.ID)
+}
+
+// Pause stops the managed container identified by id. Its filesystem is kept.
+func (s *Service) Pause(ctx context.Context, id string) (Container, error) {
+	info, err := s.inspectManaged(ctx, id)
+	if err != nil {
+		return Container{}, err
+	}
+	if _, err := s.docker.ContainerStop(ctx, info.ID, client.ContainerStopOptions{}); err != nil {
+		return Container{}, s.wrap("stop container", err)
+	}
+	return s.Get(ctx, info.ID)
+}
+
+// Resume starts the managed container identified by id.
+func (s *Service) Resume(ctx context.Context, id string) (Container, error) {
+	info, err := s.inspectManaged(ctx, id)
+	if err != nil {
+		return Container{}, err
+	}
+	if _, err := s.docker.ContainerStart(ctx, info.ID, client.ContainerStartOptions{}); err != nil {
+		return Container{}, s.wrap("start container", err)
+	}
+	return s.Get(ctx, info.ID)
+}
+
+// Remove force-removes the managed container identified by id.
+func (s *Service) Remove(ctx context.Context, id string) error {
+	info, err := s.inspectManaged(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := s.docker.ContainerRemove(ctx, info.ID, client.ContainerRemoveOptions{Force: true}); err != nil {
+		return s.wrap("remove container", err)
+	}
+	s.logger.Info("container removed", slog.String("id", info.ID))
+	return nil
+}
+
+// inspectManaged inspects id and returns ErrNotFound unless it is a container
+// carrying the managed label.
+func (s *Service) inspectManaged(ctx context.Context, id string) (container.InspectResponse, error) {
+	if !idRE.MatchString(id) {
+		return container.InspectResponse{}, ErrNotFound
+	}
+	res, err := s.docker.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return container.InspectResponse{}, s.wrap("inspect container", err)
+	}
+	info := res.Container
+	if info.Config == nil || info.Config.Labels[ManagedLabel] != "true" {
+		return container.InspectResponse{}, ErrNotFound
+	}
+	return info, nil
+}
+
+// wrap maps Docker's not-found errors (the container vanished between
+// inspect and the action) to ErrNotFound.
+func (s *Service) wrap(op string, err error) error {
+	if cerrdefs.IsNotFound(err) {
+		return ErrNotFound
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+func (s *Service) ensureImage(ctx context.Context, image string) error {
+	_, err := s.docker.ImageInspect(ctx, image)
+	if err == nil {
+		return nil
+	}
+	if !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("inspect image %q: %w", image, err)
+	}
+
+	s.logger.Info("pulling image", slog.String("image", image))
+	resp, err := s.docker.ImagePull(ctx, image, client.ImagePullOptions{})
+	if err != nil {
+		return fmt.Errorf("%w %q: %w", ErrImagePull, image, err)
+	}
+	defer resp.Close()
+	if err := resp.Wait(ctx); err != nil {
+		return fmt.Errorf("%w %q: %w", ErrImagePull, image, err)
+	}
+	return nil
+}
+
+// ensureNetwork creates the workloads network if it does not exist. Compose
+// declares it but does not create it, since no service joins it.
+func (s *Service) ensureNetwork(ctx context.Context) error {
+	_, err := s.docker.NetworkInspect(ctx, WorkloadsNetwork, client.NetworkInspectOptions{})
+	if err == nil {
+		return nil
+	}
+	if !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("inspect network %s: %w", WorkloadsNetwork, err)
+	}
+	_, err = s.docker.NetworkCreate(ctx, WorkloadsNetwork, client.NetworkCreateOptions{
+		Driver: network.NetworkBridge,
+		Labels: map[string]string{ManagedLabel: "true"},
+	})
+	// Another request may have created it concurrently.
+	if err != nil && !cerrdefs.IsConflict(err) {
+		return fmt.Errorf("create network %s: %w", WorkloadsNetwork, err)
+	}
+	if err == nil {
+		s.logger.Info("created network", slog.String("network", WorkloadsNetwork))
+	}
+	return nil
+}
+
+func fromInspect(info container.InspectResponse) Container {
+	c := Container{
+		ID:   info.ID,
+		Name: strings.TrimPrefix(info.Name, "/"),
+	}
+	if info.Config != nil {
+		c.Image = info.Config.Image
+	}
+	if info.State != nil {
+		c.Status = status(info.State.Status)
+	}
+	if t, err := time.Parse(time.RFC3339Nano, info.Created); err == nil {
+		c.Created = t.UTC().Truncate(time.Second)
+	}
+	return c
+}
+
+// status maps Docker's states to the API's: created and exited containers are
+// "stopped"; other states are passed through.
+func status(s container.ContainerState) string {
+	switch s {
+	case container.StateRunning:
+		return StatusRunning
+	case container.StateCreated, container.StateExited:
+		return StatusStopped
+	default:
+		return string(s)
+	}
+}
