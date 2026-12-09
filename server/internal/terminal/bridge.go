@@ -111,9 +111,31 @@ func New(opts Options) *Server {
 	return s
 }
 
-// Open starts a shell in the running container containerID.
+// Open starts a shell in the running container containerID. Wait counts the
+// shell from now until it is closed, so a shell is covered even between the
+// WebSocket hijack, after which http.Server.Shutdown no longer sees the
+// request, and Serve.
 func (s *Server) Open(ctx context.Context, containerID string, size Size) (Shell, error) {
-	return OpenShell(ctx, s.docker, containerID, size)
+	s.begin()
+	sh, err := OpenShell(ctx, s.docker, containerID, size)
+	if err != nil {
+		s.end()
+		return nil, err
+	}
+	return &trackedShell{Shell: sh, release: s.end}, nil
+}
+
+// trackedShell ends its Wait count once the shell is closed.
+type trackedShell struct {
+	Shell
+	once    sync.Once
+	release func()
+}
+
+func (t *trackedShell) Close() error {
+	err := t.Shell.Close()
+	t.once.Do(t.release)
+	return err
 }
 
 // CloseShell closes a shell that will not be served, for instance because

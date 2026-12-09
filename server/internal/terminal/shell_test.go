@@ -366,3 +366,55 @@ func TestExitCode(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenedShellIsWaitedForUntilClosed(t *testing.T) {
+	d := &fakeDocker{inspect: []client.ExecInspectResult{exited3}}
+	srv := New(Options{Docker: d})
+	type result struct {
+		sh  Shell
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		sh, err := srv.Open(t.Context(), "ctr", Size{})
+		done <- result{sh, err}
+	}()
+	if _, err := d.peerConn(t).Write([]byte("42\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+
+	// Not served yet, as between the WebSocket hijack and Serve.
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := srv.Wait(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Wait returned %v for an open shell", err)
+	}
+	if err := r.sh.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.sh.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	if err := srv.Wait(t.Context()); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if srv.active != 0 {
+		t.Errorf("active = %d after Close", srv.active)
+	}
+}
+
+func TestFailedOpenIsNotWaitedFor(t *testing.T) {
+	srv := New(Options{Docker: &fakeDocker{createErr: errors.New("boom")}})
+	if _, err := srv.Open(t.Context(), "ctr", Size{}); err == nil {
+		t.Fatal("Open succeeded")
+	}
+	if err := srv.Wait(t.Context()); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+}
