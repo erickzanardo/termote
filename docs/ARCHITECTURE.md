@@ -58,6 +58,12 @@ TERMOTE_DOMAIN=termote.example.com
 TERMOTE_DEFAULT_IMAGE=ubuntu:24.04
 TERMOTE_CONTAINER_MEMORY=1g        # optional default limits
 TERMOTE_CONTAINER_CPUS=1
+
+# Optional auth settings
+TERMOTE_SESSION_TTL=24h            # session lifetime
+TERMOTE_TRUST_PROXY=true           # rate-limit by X-Forwarded-For (behind Caddy)
+TERMOTE_COOKIE_INSECURE=false      # true only for local dev over plain HTTP
+TERMOTE_DEV_CORS_ORIGIN=           # e.g. http://localhost:3000 (localhost only)
 ```
 
 ## Backend (Go)

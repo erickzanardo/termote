@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Environment variable names.
@@ -20,6 +22,10 @@ const (
 	EnvContainerCPUs   = "TERMOTE_CONTAINER_CPUS"
 	EnvListenAddr      = "TERMOTE_LISTEN_ADDR"
 	EnvStaticDir       = "TERMOTE_STATIC_DIR"
+	EnvSessionTTL      = "TERMOTE_SESSION_TTL"
+	EnvCookieInsecure  = "TERMOTE_COOKIE_INSECURE"
+	EnvTrustProxy      = "TERMOTE_TRUST_PROXY"
+	EnvDevCORSOrigin   = "TERMOTE_DEV_CORS_ORIGIN"
 	defaultImage       = "ubuntu:24.04"
 	defaultListenAddr  = ":8080"
 	defaultStaticDir   = "static"
@@ -36,6 +42,17 @@ type Config struct {
 	ContainerCPUs float64
 	ListenAddr    string
 	StaticDir     string
+	// SessionTTL is how long a login session lasts; 0 means the auth default.
+	SessionTTL time.Duration
+	// CookieSecure sets the Secure attribute on the session cookie. It is on
+	// unless TERMOTE_COOKIE_INSECURE is true (local development over HTTP).
+	CookieSecure bool
+	// TrustProxy takes the client IP from X-Forwarded-For, as set by the
+	// reverse proxy in front of Termote.
+	TrustProxy bool
+	// DevCORSOrigin, when set, is a localhost origin allowed to call the API
+	// cross-origin with credentials (for `flutter run -d chrome`).
+	DevCORSOrigin string
 }
 
 // Load reads the configuration from the process environment.
@@ -90,6 +107,34 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 
+	if v := get(EnvSessionTTL, ""); v != "" {
+		ttl, err := time.ParseDuration(v)
+		if err != nil || ttl <= 0 {
+			errs = append(errs, fmt.Errorf("%s: invalid value %q, expected a positive duration such as 24h or 30m", EnvSessionTTL, v))
+		} else {
+			cfg.SessionTTL = ttl
+		}
+	}
+
+	insecure, err := parseBool(get(EnvCookieInsecure, "false"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", EnvCookieInsecure, err))
+	}
+	cfg.CookieSecure = !insecure
+
+	cfg.TrustProxy, err = parseBool(get(EnvTrustProxy, "false"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", EnvTrustProxy, err))
+	}
+
+	if v := get(EnvDevCORSOrigin, ""); v != "" {
+		origin, err := ParseLocalOrigin(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", EnvDevCORSOrigin, err))
+		}
+		cfg.DevCORSOrigin = origin
+	}
+
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, fmt.Errorf("invalid configuration:\n%w", err)
 	}
@@ -132,4 +177,30 @@ func ParseMemory(raw string) (int64, error) {
 		return 0, fmt.Errorf("value %q is too large", raw)
 	}
 	return int64(bytes), nil
+}
+
+func parseBool(v string) (bool, error) {
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("invalid value %q, expected true or false", v)
+	}
+	return b, nil
+}
+
+// ParseLocalOrigin validates a dev-mode origin such as
+// "http://localhost:3000". Only loopback hosts are accepted so the dev CORS
+// setting cannot open the API to other sites. The result is normalized to
+// lowercase scheme://host[:port].
+func ParseLocalOrigin(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("invalid value %q, expected an origin such as http://localhost:3000", raw)
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "localhost", "127.0.0.1", "::1":
+	default:
+		return "", fmt.Errorf("invalid value %q, only localhost origins are allowed", raw)
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host), nil
 }

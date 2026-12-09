@@ -12,21 +12,69 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/erickzanardo/termote/server/internal/auth"
 )
 
-// NewRouter returns the root handler. static holds the web portal build and
-// must contain index.html, which is served for unknown non-API paths so the
-// single-page app can handle client-side routes.
-func NewRouter(logger *slog.Logger, static fs.FS) http.Handler {
-	mux := http.NewServeMux()
+// Options configures the router.
+type Options struct {
+	Logger *slog.Logger
+	// Static holds the web portal build and must contain index.html, which is
+	// served for unknown non-API paths so the single-page app can handle
+	// client-side routes.
+	Static fs.FS
+	Auth   *auth.Service
+	// DevCORSOrigin, when set, is allowed to call the API cross-origin with
+	// credentials. Meant for local development only.
+	DevCORSOrigin string
+}
 
-	mux.HandleFunc("GET /api/health", handleHealth)
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+// NewRouter returns the root handler.
+func NewRouter(opts Options) http.Handler {
+	// Every route on api requires a session.
+	api := http.NewServeMux()
+	api.HandleFunc("POST /api/auth/logout", opts.Auth.HandleLogout)
+	api.HandleFunc("GET /api/auth/me", opts.Auth.HandleMe)
+	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
-	mux.Handle("/", spaHandler(static))
 
-	return logRequests(logger, mux)
+	// Public routes are registered with more specific patterns than "/api/",
+	// so anything else under /api goes through the auth middleware.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", handleHealth)
+	mux.HandleFunc("/api/auth/login", opts.Auth.HandleLogin)
+	mux.Handle("/api/", opts.Auth.Require(api))
+	mux.Handle("/", spaHandler(opts.Static))
+
+	var h http.Handler = mux
+	if opts.DevCORSOrigin != "" {
+		h = devCORS(opts.DevCORSOrigin, h)
+	}
+	return logRequests(opts.Logger, h)
+}
+
+// devCORS lets the configured origin call the API with credentials and answers
+// its preflight requests. Requests from other origins get no CORS headers.
+func devCORS(origin string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Origin")
+		if !strings.EqualFold(r.Header.Get("Origin"), origin) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
+		h.Set("Access-Control-Allow-Credentials", "true")
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
+			h.Set("Access-Control-Allow-Headers", "Content-Type")
+			h.Set("Access-Control-Max-Age", "600")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func handleHealth(w http.ResponseWriter, _ *http.Request) {

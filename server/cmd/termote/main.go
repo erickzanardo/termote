@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/erickzanardo/termote/server/internal/auth"
 	"github.com/erickzanardo/termote/server/internal/config"
 	"github.com/erickzanardo/termote/server/internal/httpapi"
 )
@@ -37,9 +38,32 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("%s: static directory %q not found", config.EnvStaticDir, cfg.StaticDir)
 	}
 
+	var allowedOrigins []string
+	if cfg.DevCORSOrigin != "" {
+		allowedOrigins = append(allowedOrigins, cfg.DevCORSOrigin)
+		logger.Warn("dev CORS enabled", slog.String("origin", cfg.DevCORSOrigin))
+	}
+	if !cfg.CookieSecure {
+		logger.Warn("session cookie Secure attribute disabled; use only for local development")
+	}
+	authSvc := auth.New(auth.Options{
+		Username:       cfg.Username,
+		Password:       cfg.Password,
+		SessionTTL:     cfg.SessionTTL,
+		SecureCookie:   cfg.CookieSecure,
+		TrustProxy:     cfg.TrustProxy,
+		AllowedOrigins: allowedOrigins,
+		Logger:         logger,
+	})
+
 	srv := &http.Server{
-		Addr:              cfg.ListenAddr,
-		Handler:           httpapi.NewRouter(logger, os.DirFS(cfg.StaticDir)),
+		Addr: cfg.ListenAddr,
+		Handler: httpapi.NewRouter(httpapi.Options{
+			Logger:        logger,
+			Static:        os.DirFS(cfg.StaticDir),
+			Auth:          authSvc,
+			DevCORSOrigin: cfg.DevCORSOrigin,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
