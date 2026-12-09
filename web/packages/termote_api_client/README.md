@@ -1,6 +1,7 @@
 # termote_api_client
 
-Data layer of the Termote web portal: the HTTP client for the Termote API.
+Data layer of the Termote web portal: the HTTP and WebSocket clients for the
+Termote API.
 See [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md), "Web portal".
 
 ## Usage
@@ -36,6 +37,24 @@ final client = TermoteApiClient(
 
 The server must allow CORS with credentials for that origin (see the server's
 dev mode).
+
+## Terminal socket
+
+`TerminalSocketClient` connects to `GET /api/containers/{id}/terminal`:
+
+```dart
+final terminal = TerminalSocketClient();
+final channel = await terminal.connect('abc123', cols: 120, rows: 40);
+```
+
+Browsers need an absolute WebSocket URL, so it is built from the page origin
+(`Uri.base`): `https` pages use `wss`, anything else `ws`. Pass `baseUrl` to
+target another origin, as with `TermoteApiClient`. The session cookie is sent
+with the upgrade request. A failed handshake throws `NetworkException`; browsers
+don't expose the HTTP status of a refused upgrade.
+
+The protocol is documented in [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md),
+"Terminal bridge". Use `terminal_repository` instead of the raw channel.
 
 ## Errors
 
