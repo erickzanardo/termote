@@ -1,0 +1,144 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:termote/terminal/terminal.dart';
+import 'package:xterm/xterm.dart' as xterm;
+
+void main() {
+  group('TerminalScreen', () {
+    late StreamController<String> output;
+    late List<String> inputs;
+    late List<(int, int)> sizes;
+
+    setUp(() {
+      output = StreamController<String>();
+      inputs = [];
+      sizes = [];
+    });
+
+    tearDown(() => output.close());
+
+    Widget buildSubject({Stream<String>? stream, bool optionAsMeta = false}) {
+      return MaterialApp(
+        home: Scaffold(
+          body: TerminalScreen(
+            output: stream ?? output.stream,
+            onInput: inputs.add,
+            onResize: (cols, rows) => sizes.add((cols, rows)),
+            optionAsMeta: optionAsMeta,
+            autofocus: true,
+          ),
+        ),
+      );
+    }
+
+    xterm.Terminal terminalOf(WidgetTester tester) => tester
+        .widget<xterm.TerminalView>(find.byType(xterm.TerminalView))
+        .terminal;
+
+    String screenOf(WidgetTester tester) =>
+        terminalOf(tester).buffer.lines.toList().join('\n');
+
+    testWidgets('renders the output', (tester) async {
+      await tester.pumpWidget(buildSubject());
+
+      output.add('hello \x1b[1mworld\x1b[0m');
+      await tester.pump();
+
+      expect(screenOf(tester), contains('hello world'));
+    });
+
+    testWidgets('reports the size that fits', (tester) async {
+      await tester.pumpWidget(buildSubject());
+
+      expect(sizes, isNotEmpty);
+      final (cols, rows) = sizes.last;
+      expect(cols, greaterThan(0));
+      expect(rows, greaterThan(0));
+    });
+
+    testWidgets('sends the keys typed', (tester) async {
+      await tester.pumpWidget(buildSubject());
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+
+      expect(inputs, equals(['\r', '\x1b']));
+    });
+
+    testWidgets('follows a new output stream', (tester) async {
+      await tester.pumpWidget(buildSubject());
+      final other = StreamController<String>();
+      addTearDown(other.close);
+
+      await tester.pumpWidget(buildSubject(stream: other.stream));
+      other.add('from the new stream');
+      await tester.pump();
+
+      expect(screenOf(tester), contains('from the new stream'));
+    });
+
+    testWidgets('switches Option to Meta on macOS', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      await tester.pumpWidget(buildSubject());
+
+      terminalOf(tester).keyInput(xterm.TerminalKey.keyB, alt: true);
+      expect(inputs, isEmpty);
+
+      await tester.pumpWidget(buildSubject(optionAsMeta: true));
+      terminalOf(tester).keyInput(xterm.TerminalKey.keyB, alt: true);
+      expect(inputs, equals(['\x1bb']));
+
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  group('terminalShortcuts', () {
+    SingleActivator activatorFor(
+      Map<ShortcutActivator, Intent> shortcuts,
+      Type intent,
+    ) =>
+        shortcuts.entries
+                .firstWhere((entry) => entry.value.runtimeType == intent)
+                .key
+            as SingleActivator;
+
+    test('uses Cmd+C/V on macOS', () {
+      final shortcuts = terminalShortcuts(TargetPlatform.macOS);
+      final copy = activatorFor(shortcuts, CopySelectionTextIntent);
+      final paste = activatorFor(shortcuts, PasteTextIntent);
+      expect(copy.trigger, LogicalKeyboardKey.keyC);
+      expect((copy.meta, copy.control, copy.shift), (true, false, false));
+      expect(paste.trigger, LogicalKeyboardKey.keyV);
+      expect((paste.meta, paste.control, paste.shift), (true, false, false));
+    });
+
+    test('uses Ctrl+Shift+C/V elsewhere, leaving Ctrl+V and Ctrl+A', () {
+      final shortcuts = terminalShortcuts(TargetPlatform.linux);
+      final copy = activatorFor(shortcuts, CopySelectionTextIntent);
+      final paste = activatorFor(shortcuts, PasteTextIntent);
+      expect((copy.meta, copy.control, copy.shift), (false, true, true));
+      expect((paste.meta, paste.control, paste.shift), (false, true, true));
+      expect(shortcuts, hasLength(2));
+    });
+  });
+
+  test('terminalPlatform maps every platform', () {
+    expect(
+      {for (final p in TargetPlatform.values) p: terminalPlatform(p)},
+      equals({
+        TargetPlatform.android: xterm.TerminalTargetPlatform.android,
+        TargetPlatform.fuchsia: xterm.TerminalTargetPlatform.fuchsia,
+        TargetPlatform.iOS: xterm.TerminalTargetPlatform.ios,
+        TargetPlatform.linux: xterm.TerminalTargetPlatform.linux,
+        TargetPlatform.macOS: xterm.TerminalTargetPlatform.macos,
+        TargetPlatform.windows: xterm.TerminalTargetPlatform.windows,
+      }),
+    );
+  });
+}

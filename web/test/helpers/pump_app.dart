@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:terminal_repository/terminal_repository.dart';
 import 'package:termote/app/app.dart';
 import 'package:termote/l10n/l10n.dart';
 
@@ -13,6 +15,10 @@ class MockAuthenticationRepository extends Mock
     implements AuthenticationRepository;
 
 class MockContainersRepository extends Mock implements ContainersRepository;
+
+class MockTerminalRepository extends Mock implements TerminalRepository;
+
+class MockSharedPreferencesAsync extends Mock implements SharedPreferencesAsync;
 
 class MockAppBloc extends MockBloc<AppEvent, AppState> implements AppBloc;
 
@@ -23,6 +29,8 @@ extension PumpApp on WidgetTester {
     Widget widget, {
     AuthenticationRepository? authenticationRepository,
     ContainersRepository? containersRepository,
+    TerminalRepository? terminalRepository,
+    SharedPreferencesAsync? preferences,
     AppBloc? appBloc,
     GoRouter? goRouter,
   }) {
@@ -37,6 +45,12 @@ extension PumpApp on WidgetTester {
           ),
           RepositoryProvider.value(
             value: containersRepository ?? MockContainersRepository(),
+          ),
+          RepositoryProvider.value(
+            value: terminalRepository ?? MockTerminalRepository(),
+          ),
+          RepositoryProvider.value(
+            value: preferences ?? MockSharedPreferencesAsync(),
           ),
         ],
         child: BlocProvider.value(

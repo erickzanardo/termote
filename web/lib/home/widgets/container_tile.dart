@@ -88,7 +88,9 @@ class ContainerTile extends StatelessWidget {
             tooltip: l10n.containerOpenTooltip,
             icon: const Icon(Icons.terminal),
             onPressed: running && !pending
-                ? () => context.go(TerminalPage.location(container.id))
+                ? () => context.go(
+                    TerminalPage.location(container.id, name: container.name),
+                  )
                 : null,
           ),
         ],
