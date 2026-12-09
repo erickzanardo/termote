@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/distribution/reference"
 )
 
 // Environment variable names.
@@ -29,6 +31,10 @@ const (
 	defaultImage       = "ubuntu:24.04"
 	defaultListenAddr  = ":8080"
 	defaultStaticDir   = "static"
+
+	// Docker's minimums: smaller limits make every container create fail.
+	minContainerMemory = 6 << 20
+	minContainerCPUs   = 0.01
 )
 
 // Config holds the validated runtime configuration.
@@ -90,19 +96,29 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		errs = append(errs, fmt.Errorf("%s is required", EnvPassword))
 	}
 
+	if _, err := reference.ParseNormalizedNamed(cfg.DefaultImage); err != nil {
+		errs = append(errs, fmt.Errorf("%s: invalid image reference %q", EnvDefaultImage, cfg.DefaultImage))
+	}
+
 	if v := get(EnvContainerMemory, ""); v != "" {
 		mem, err := ParseMemory(v)
-		if err != nil {
+		switch {
+		case err != nil:
 			errs = append(errs, fmt.Errorf("%s: %w", EnvContainerMemory, err))
+		case mem < minContainerMemory:
+			errs = append(errs, fmt.Errorf("%s: %q is below Docker's minimum of 6m", EnvContainerMemory, v))
 		}
 		cfg.ContainerMemory = mem
 	}
 
 	if v := get(EnvContainerCPUs, ""); v != "" {
 		cpus, err := strconv.ParseFloat(v, 64)
-		if err != nil || cpus <= 0 || math.IsInf(cpus, 0) || math.IsNaN(cpus) {
+		switch {
+		case err != nil || cpus <= 0 || math.IsInf(cpus, 0) || math.IsNaN(cpus):
 			errs = append(errs, fmt.Errorf("%s: invalid value %q, expected a positive number such as 1 or 0.5", EnvContainerCPUs, v))
-		} else {
+		case cpus < minContainerCPUs:
+			errs = append(errs, fmt.Errorf("%s: %q is below Docker's minimum of 0.01", EnvContainerCPUs, v))
+		default:
 			cfg.ContainerCPUs = cpus
 		}
 	}

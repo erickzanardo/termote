@@ -14,7 +14,9 @@ import (
 
 	"github.com/erickzanardo/termote/server/internal/auth"
 	"github.com/erickzanardo/termote/server/internal/config"
+	"github.com/erickzanardo/termote/server/internal/containers"
 	"github.com/erickzanardo/termote/server/internal/httpapi"
+	"github.com/moby/moby/client"
 )
 
 const shutdownTimeout = 15 * time.Second
@@ -56,12 +58,26 @@ func run(logger *slog.Logger) error {
 		Logger:         logger,
 	})
 
+	docker, err := client.New(client.FromEnv)
+	if err != nil {
+		return fmt.Errorf("docker client: %w", err)
+	}
+	defer docker.Close()
+	containerSvc := containers.New(containers.Options{
+		Docker:       docker,
+		DefaultImage: cfg.DefaultImage,
+		Memory:       cfg.ContainerMemory,
+		CPUs:         cfg.ContainerCPUs,
+		Logger:       logger,
+	})
+
 	srv := &http.Server{
 		Addr: cfg.ListenAddr,
 		Handler: httpapi.NewRouter(httpapi.Options{
 			Logger:        logger,
 			Static:        os.DirFS(cfg.StaticDir),
 			Auth:          authSvc,
+			Containers:    containerSvc,
 			DevCORSOrigin: cfg.DevCORSOrigin,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
