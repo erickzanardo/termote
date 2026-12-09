@@ -29,6 +29,9 @@ const (
 	loginInterval = 12 * time.Second
 	// maxLoginBody caps the size of a login request body.
 	maxLoginBody = 4 << 10
+	// loginReadTimeout bounds how long reading a login body may take, so slow
+	// or stalled clients cannot hold connections open indefinitely.
+	loginReadTimeout = 10 * time.Second
 )
 
 // Options configures a Service.
@@ -62,6 +65,8 @@ type Service struct {
 	trustProxy     bool
 	allowedOrigins []string
 	logger         *slog.Logger
+	readTimeout    time.Duration
+	now            func() time.Time
 	sessions       *Store
 	limiter        *Limiter
 }
@@ -71,6 +76,10 @@ func New(opts Options) *Service {
 	ttl := opts.SessionTTL
 	if ttl <= 0 {
 		ttl = DefaultSessionTTL
+	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
 	}
 	logger := opts.Logger
 	if logger == nil {
@@ -91,8 +100,10 @@ func New(opts Options) *Service {
 		trustProxy:     opts.TrustProxy,
 		allowedOrigins: origins,
 		logger:         logger,
-		sessions:       NewStore(ttl, opts.Now),
-		limiter:        NewLimiter(loginInterval, loginBurst, opts.Now),
+		readTimeout:    loginReadTimeout,
+		now:            now,
+		sessions:       NewStore(ttl, now),
+		limiter:        NewLimiter(loginInterval, loginBurst, now),
 	}
 }
 
@@ -120,6 +131,13 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("login rate limited", slog.String("ip", ip))
 		writeError(w, http.StatusTooManyRequests, "too many login attempts")
 		return
+	}
+
+	// The server only sets ReadHeaderTimeout (a global ReadTimeout would cut
+	// WebSocket sessions), so bound the body read here. Uses the real clock:
+	// deadlines are enforced by the network stack.
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.readTimeout)); err != nil {
+		s.logger.Warn("cannot set login read deadline", slog.Any("error", err))
 	}
 
 	var req loginRequest
