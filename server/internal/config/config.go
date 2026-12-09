@@ -125,7 +125,10 @@ func ParseMemory(raw string) (int64, error) {
 		return 0, fmt.Errorf("invalid value %q, expected a size such as 512m or 1g", raw)
 	}
 	bytes := n * float64(mult)
-	if bytes > math.MaxInt64 {
+	if bytes < 1 {
+		return 0, fmt.Errorf("value %q must be at least one byte", raw)
+	}
+	if bytes >= 0x1p63 {
 		return 0, fmt.Errorf("value %q is too large", raw)
 	}
 	return int64(bytes), nil
