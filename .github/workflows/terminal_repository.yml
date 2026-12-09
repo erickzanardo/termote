@@ -1,0 +1,27 @@
+name: terminal_repository
+
+on:
+  pull_request:
+    paths:
+      - "web/packages/terminal_repository/**"
+      - "web/packages/termote_api_client/**"
+      - ".github/workflows/terminal_repository.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "web/packages/terminal_repository/**"
+      - "web/packages/termote_api_client/**"
+      - ".github/workflows/terminal_repository.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/dart_package.yml@v2.1.0
+    with:
+      working_directory: web/packages/terminal_repository
+      dart_sdk: stable
+      min_coverage: 100
