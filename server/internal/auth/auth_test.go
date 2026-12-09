@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -107,15 +108,35 @@ func TestLoginFailure(t *testing.T) {
 func TestLoginBadRequests(t *testing.T) {
 	s := newTestService(t, newFakeClock(), Options{})
 
-	for _, body := range []string{"", "not json", `{"username": 1}`, `{"username":"` + strings.Repeat("a", maxLoginBody) + `"}`} {
+	valid := `{"username":"admin","password":"s3cret"}`
+	bodies := []string{
+		"", "not json", `{"username": 1}`,
+		`{"username":"` + strings.Repeat("a", maxLoginBody) + `"}`,
+		valid + " not json",
+		valid + valid,
+		valid + strings.Repeat(" ", maxLoginBody),
+	}
+	for i, body := range bodies {
+		// Separate IPs so the rate limiter does not interfere.
+		r := loginReq(t, body)
+		r.RemoteAddr = "192.0.2." + strconv.Itoa(i) + ":1"
 		rec := httptest.NewRecorder()
-		s.HandleLogin(rec, loginReq(t, body))
+		s.HandleLogin(rec, r)
 		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("body %.20q: status = %d", body, rec.Code)
+			t.Fatalf("body %.60q: status = %d", body, rec.Code)
 		}
+	}
+	if s.sessions.Len() != 0 {
+		t.Fatal("session created from a malformed body")
 	}
 
 	rec := httptest.NewRecorder()
+	s.HandleLogin(rec, loginReq(t, valid+"\n  "))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("trailing whitespace: status = %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
 	s.HandleLogin(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/auth/login", nil))
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
 		t.Fatalf("GET: status = %d", rec.Code)
@@ -286,7 +307,7 @@ func TestRequire(t *testing.T) {
 }
 
 func TestCheckOrigin(t *testing.T) {
-	s := New(Options{AllowedOrigins: []string{"http://localhost:3000/"}})
+	s := New(Options{AllowedOrigins: []string{"http://localhost:3000/", "https://[::1]:443", "not an origin"}})
 	tests := []struct {
 		origin string
 		want   bool
@@ -302,6 +323,9 @@ func TestCheckOrigin(t *testing.T) {
 		{"https://termote.example.com.evil.com", false},
 		{"https://termote.example.com:8443", false},
 		{"http://localhost:3001", false},
+		{"https://[::1]", true},
+		{"https://[::1]:443", true},
+		{"http://[::1]", false},
 		{"ws://termote.example.com", false},
 		{"%zz", false},
 	}

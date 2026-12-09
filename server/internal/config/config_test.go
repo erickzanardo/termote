@@ -137,7 +137,9 @@ func TestParseLocalOrigin(t *testing.T) {
 	valid := map[string]string{
 		"http://localhost:3000":  "http://localhost:3000",
 		"http://127.0.0.1:8080/": "http://127.0.0.1:8080",
-		"https://[::1]:443":      "https://[::1]:443",
+		"https://[::1]:443":      "https://[::1]",
+		"http://localhost:80":    "http://localhost",
+		"https://localhost:80":   "https://localhost:80",
 		"HTTP://LOCALHOST":       "http://localhost",
 	}
 	for in, want := range valid {

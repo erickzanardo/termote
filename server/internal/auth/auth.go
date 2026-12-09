@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -76,7 +78,9 @@ func New(opts Options) *Service {
 	}
 	origins := make([]string, 0, len(opts.AllowedOrigins))
 	for _, o := range opts.AllowedOrigins {
-		origins = append(origins, strings.ToLower(strings.TrimSuffix(o, "/")))
+		if n, ok := normalizeOrigin(o); ok {
+			origins = append(origins, n)
+		}
 	}
 	return &Service{
 		userHash:       sha256.Sum256([]byte(opts.Username)),
@@ -119,7 +123,14 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req loginRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLoginBody)).Decode(&req); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLoginBody))
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	// The body must hold exactly one JSON value: anything after it (other
+	// than whitespace within the size limit) is rejected.
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -191,24 +202,38 @@ func FromContext(ctx context.Context) (Session, bool) {
 // send Origin on WebSocket handshakes, so a missing header is rejected to
 // prevent cross-site WebSocket hijacking.
 func (s *Service) CheckOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return false
-	}
-	u, err := url.Parse(origin)
+	u, err := url.Parse(r.Header.Get("Origin"))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return false
 	}
 	if strings.EqualFold(u.Host, r.Host) {
 		return true
 	}
-	normalized := strings.ToLower(u.Scheme + "://" + u.Host)
+	normalized, ok := normalizeOrigin(u.Scheme + "://" + u.Host)
+	if !ok {
+		return false
+	}
 	for _, allowed := range s.allowedOrigins {
 		if normalized == allowed {
 			return true
 		}
 	}
 	return false
+}
+
+// normalizeOrigin lowercases an http(s) origin and drops the scheme's default
+// port, matching how browsers serialize the Origin header.
+func normalizeOrigin(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSuffix(raw, "/"))
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Host)
+	if (scheme == "http" && u.Port() == "80") || (scheme == "https" && u.Port() == "443") {
+		host = strings.TrimSuffix(host, ":"+u.Port())
+	}
+	return scheme + "://" + host, true
 }
 
 func (s *Service) session(r *http.Request) (Session, bool) {

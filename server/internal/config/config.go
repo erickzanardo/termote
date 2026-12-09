@@ -190,7 +190,7 @@ func parseBool(v string) (bool, error) {
 // ParseLocalOrigin validates a dev-mode origin such as
 // "http://localhost:3000". Only loopback hosts are accepted so the dev CORS
 // setting cannot open the API to other sites. The result is normalized to
-// lowercase scheme://host[:port].
+// lowercase scheme://host[:port], without the scheme's default port.
 func ParseLocalOrigin(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
@@ -202,5 +202,10 @@ func ParseLocalOrigin(raw string) (string, error) {
 	default:
 		return "", fmt.Errorf("invalid value %q, only localhost origins are allowed", raw)
 	}
-	return strings.ToLower(u.Scheme + "://" + u.Host), nil
+	// Browsers omit the scheme's default port from the Origin header.
+	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	if (scheme == "http" && u.Port() == "80") || (scheme == "https" && u.Port() == "443") {
+		host = strings.TrimSuffix(host, ":"+u.Port())
+	}
+	return scheme + "://" + host, nil
 }
