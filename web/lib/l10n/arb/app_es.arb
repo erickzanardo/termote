@@ -11,5 +11,7 @@
     "loginInvalidCredentialsError": "Usuario o contraseña incorrectos.",
     "loginTooManyAttemptsError": "Demasiados intentos. Inténtalo más tarde.",
     "loginNetworkError": "No se pudo conectar con el servidor. Revisa tu conexión.",
-    "loginServerError": "Algo salió mal. Inténtalo de nuevo."
+    "loginServerError": "Algo salió mal. Inténtalo de nuevo.",
+    "logoutFailedMessage": "No se pudo cerrar sesión. Inténtalo de nuevo.",
+    "loginInProgressLabel": "Iniciando sesión"
 }

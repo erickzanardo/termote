@@ -52,5 +52,13 @@
     "loginServerError": "Something went wrong. Please try again.",
     "@loginServerError": {
         "description": "Shown when the server fails to log in"
+    },
+    "logoutFailedMessage": "Could not log out. Please try again.",
+    "@logoutFailedMessage": {
+        "description": "Shown when logging out fails and the user is still signed in"
+    },
+    "loginInProgressLabel": "Logging in",
+    "@loginInProgressLabel": {
+        "description": "Accessibility label of the progress indicator while logging in"
     }
 }

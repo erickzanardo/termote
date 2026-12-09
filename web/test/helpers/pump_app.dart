@@ -22,7 +22,7 @@ extension PumpApp on WidgetTester {
       RepositoryProvider.value(
         value: authenticationRepository ?? MockAuthenticationRepository(),
         child: BlocProvider.value(
-          value: appBloc ?? MockAppBloc(),
+          value: appBloc ?? _defaultAppBloc(),
           child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
@@ -32,4 +32,10 @@ extension PumpApp on WidgetTester {
       ),
     );
   }
+}
+
+AppBloc _defaultAppBloc() {
+  final appBloc = MockAppBloc();
+  when(() => appBloc.state).thenReturn(const AppState());
+  return appBloc;
 }

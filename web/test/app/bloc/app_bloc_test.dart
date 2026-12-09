@@ -96,7 +96,41 @@ void main() {
         },
         build: buildBloc,
         act: (bloc) => bloc.add(const AppLogoutRequested()),
+        expect: () => const [AppState(logoutFailed: true)],
         errors: () => [isA<NetworkFailure>()],
+      );
+
+      blocTest<AppBloc, AppState>(
+        'reports a repeated failure to log out again',
+        setUp: () {
+          when(() => authenticationRepository.logOut())
+              .thenThrow(const NetworkFailure('offline'));
+        },
+        build: buildBloc,
+        seed: () => const AppState(
+          status: AuthStatus.authenticated,
+          logoutFailed: true,
+        ),
+        act: (bloc) => bloc.add(const AppLogoutRequested()),
+        expect: () => const [
+          AppState(status: AuthStatus.authenticated),
+          AppState(status: AuthStatus.authenticated, logoutFailed: true),
+        ],
+      );
+
+      blocTest<AppBloc, AppState>(
+        'clears a previous failure on a status change',
+        build: buildBloc,
+        seed: () => const AppState(
+          status: AuthStatus.authenticated,
+          logoutFailed: true,
+        ),
+        act: (bloc) async {
+          bloc.add(const AppStarted());
+          await Future<void>.delayed(Duration.zero);
+          statusController.add(AuthStatus.unauthenticated);
+        },
+        expect: () => const [AppState(status: AuthStatus.unauthenticated)],
       );
     });
   });

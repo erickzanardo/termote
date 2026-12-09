@@ -37,9 +37,13 @@ class AppBloc extends Bloc<AppEvent, AppState> {
     AppLogoutRequested event,
     Emitter<AppState> emit,
   ) async {
+    // Reset first, so a repeated failure is reported again.
+    if (state.logoutFailed) emit(AppState(status: state.status));
     try {
       await _authenticationRepository.logOut();
     } on AuthenticationFailure catch (error, stackTrace) {
+      // The status is unchanged: the user is still signed in.
+      emit(AppState(status: state.status, logoutFailed: true));
       addError(error, stackTrace);
     }
   }

@@ -60,15 +60,19 @@ class _LoginErrorText extends StatelessWidget {
     );
     if (error == null) return const SizedBox.shrink();
 
-    return Text(
-      switch (error) {
-        LoginError.invalidCredentials => l10n.loginInvalidCredentialsError,
-        LoginError.tooManyAttempts => l10n.loginTooManyAttemptsError,
-        LoginError.network => l10n.loginNetworkError,
-        LoginError.server => l10n.loginServerError,
-      },
-      key: const Key('loginForm_error_text'),
-      style: TextStyle(color: Theme.of(context).colorScheme.error),
+    // A live region, so screen readers announce the error when it appears.
+    return Semantics(
+      liveRegion: true,
+      child: Text(
+        switch (error) {
+          LoginError.invalidCredentials => l10n.loginInvalidCredentialsError,
+          LoginError.tooManyAttempts => l10n.loginTooManyAttemptsError,
+          LoginError.network => l10n.loginNetworkError,
+          LoginError.server => l10n.loginServerError,
+        },
+        key: const Key('loginForm_error_text'),
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      ),
     );
   }
 }
@@ -91,9 +95,12 @@ class _SubmitButton extends StatelessWidget {
           ? () => context.read<LoginBloc>().add(const LoginSubmitted())
           : null,
       child: inProgress
-          ? const SizedBox.square(
+          ? SizedBox.square(
               dimension: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                semanticsLabel: context.l10n.loginInProgressLabel,
+              ),
             )
           : Text(context.l10n.loginSubmitButton),
     );

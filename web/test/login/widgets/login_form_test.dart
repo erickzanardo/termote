@@ -79,6 +79,7 @@ void main() {
       await pumpForm(tester);
 
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.bySemanticsLabel('Logging in'), findsOneWidget);
       expect(button(tester).onPressed, isNull);
       expect(
         tester.widget<TextField>(find.byKey(usernameField)).enabled,
@@ -104,6 +105,10 @@ void main() {
             .thenReturn(LoginState(status: LoginStatus.failure, error: error));
         await pumpForm(tester);
         expect(find.text(message), findsOneWidget);
+        expect(
+          tester.getSemantics(find.text(message)),
+          isSemantics(isLiveRegion: true, label: message),
+        );
       });
     }
 
