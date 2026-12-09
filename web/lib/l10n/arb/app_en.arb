@@ -60,5 +60,144 @@
     "loginInProgressLabel": "Logging in",
     "@loginInProgressLabel": {
         "description": "Accessibility label of the progress indicator while logging in"
+    },
+    "homeRefreshButtonTooltip": "Refresh",
+    "@homeRefreshButtonTooltip": {
+        "description": "Tooltip of the button that reloads the containers"
+    },
+    "homeCreateContainerButton": "New container",
+    "@homeCreateContainerButton": {
+        "description": "Label of the button that opens the create container dialog"
+    },
+    "containersEmptyMessage": "No containers yet. Create one to get started.",
+    "@containersEmptyMessage": {
+        "description": "Shown when there are no containers"
+    },
+    "containersRetryButton": "Retry",
+    "@containersRetryButton": {
+        "description": "Label of the button that retries loading the containers"
+    },
+    "containersNetworkError": "Could not reach the server. Check your connection.",
+    "@containersNetworkError": {
+        "description": "Shown when the server cannot be reached"
+    },
+    "containersUnauthorizedError": "Your session has expired. Please log in again.",
+    "@containersUnauthorizedError": {
+        "description": "Shown when the session is no longer valid"
+    },
+    "containersNotFoundError": "The container no longer exists.",
+    "@containersNotFoundError": {
+        "description": "Shown when acting on a container that was removed"
+    },
+    "containersUnknownError": "Something went wrong. Please try again.",
+    "@containersUnknownError": {
+        "description": "Shown when a containers request fails for any other reason"
+    },
+    "containerStatusRunning": "Running",
+    "@containerStatusRunning": {
+        "description": "Status chip of a running container"
+    },
+    "containerStatusStopped": "Paused",
+    "@containerStatusStopped": {
+        "description": "Status chip of a paused container"
+    },
+    "containerStatusUnknown": "Unknown",
+    "@containerStatusUnknown": {
+        "description": "Status chip of a container in any other state"
+    },
+    "containerCreatedAt": "Created {date}",
+    "@containerCreatedAt": {
+        "description": "Creation date of a container",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "containerPauseTooltip": "Pause",
+    "@containerPauseTooltip": {
+        "description": "Tooltip of the button that pauses a container"
+    },
+    "containerResumeTooltip": "Resume",
+    "@containerResumeTooltip": {
+        "description": "Tooltip of the button that resumes a container"
+    },
+    "containerDeleteTooltip": "Delete",
+    "@containerDeleteTooltip": {
+        "description": "Tooltip of the button that deletes a container"
+    },
+    "containerOpenTooltip": "Open terminal",
+    "@containerOpenTooltip": {
+        "description": "Tooltip of the button that opens the terminal of a container"
+    },
+    "containerActionInProgressLabel": "Updating {name}",
+    "@containerActionInProgressLabel": {
+        "description": "Accessibility label of the progress indicator while an action runs on a container",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "containersLoadingLabel": "Loading containers",
+    "@containersLoadingLabel": {
+        "description": "Accessibility label of the progress indicator while the containers load"
+    },
+    "deleteContainerDialogTitle": "Delete {name}?",
+    "@deleteContainerDialogTitle": {
+        "description": "Title of the dialog that confirms deleting a container",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "deleteContainerDialogMessage": "The container and all of its files are removed permanently.",
+    "@deleteContainerDialogMessage": {
+        "description": "Body of the dialog that confirms deleting a container"
+    },
+    "deleteContainerDialogConfirm": "Delete",
+    "@deleteContainerDialogConfirm": {
+        "description": "Label of the button that confirms deleting a container"
+    },
+    "dialogCancelButton": "Cancel",
+    "@dialogCancelButton": {
+        "description": "Label of the button that closes a dialog without doing anything"
+    },
+    "createContainerDialogTitle": "New container",
+    "@createContainerDialogTitle": {
+        "description": "Title of the create container dialog"
+    },
+    "createContainerNameLabel": "Name",
+    "@createContainerNameLabel": {
+        "description": "Label of the container name field"
+    },
+    "createContainerNameInvalid": "Use 2 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit.",
+    "@createContainerNameInvalid": {
+        "description": "Shown when the container name is not valid"
+    },
+    "createContainerImageLabel": "Image (optional)",
+    "@createContainerImageLabel": {
+        "description": "Label of the container image field"
+    },
+    "createContainerImageHelper": "Leave blank to use the server's default image.",
+    "@createContainerImageHelper": {
+        "description": "Helper text of the container image field"
+    },
+    "createContainerSubmitButton": "Create",
+    "@createContainerSubmitButton": {
+        "description": "Label of the button that creates the container"
+    },
+    "createContainerInProgressLabel": "Creating container",
+    "@createContainerInProgressLabel": {
+        "description": "Accessibility label of the progress indicator while creating a container"
+    },
+    "createContainerConflictError": "A container with this name already exists.",
+    "@createContainerConflictError": {
+        "description": "Shown when the container name is already in use"
+    },
+    "createContainerInvalidError": "The server rejected the name or image.",
+    "@createContainerInvalidError": {
+        "description": "Shown when the server rejects the request without giving a reason"
     }
 }

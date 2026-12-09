@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:authentication_repository/authentication_repository.dart';
 import 'package:bloc_test/bloc_test.dart';
+import 'package:containers_repository/containers_repository.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:termote/app/app.dart';
 import 'package:termote/home/home.dart';
 import 'package:termote/l10n/l10n.dart';
@@ -151,9 +153,18 @@ void main() {
         router.dispose();
         listenable.dispose();
       });
+      final containersRepository = MockContainersRepository();
+      when(containersRepository.listContainers).thenAnswer((_) async => []);
       await tester.pumpWidget(
-        RepositoryProvider<AuthenticationRepository>.value(
-          value: MockAuthenticationRepository(),
+        MultiRepositoryProvider(
+          providers: [
+            RepositoryProvider<AuthenticationRepository>.value(
+              value: MockAuthenticationRepository(),
+            ),
+            RepositoryProvider<ContainersRepository>.value(
+              value: containersRepository,
+            ),
+          ],
           child: BlocProvider<AppBloc>.value(
             value: appBloc,
             child: MaterialApp.router(

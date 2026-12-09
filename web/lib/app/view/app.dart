@@ -1,4 +1,5 @@
 import 'package:authentication_repository/authentication_repository.dart';
+import 'package:containers_repository/containers_repository.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,14 +10,22 @@ import 'package:termote/home/home.dart';
 import 'package:termote/l10n/l10n.dart';
 
 class App extends StatelessWidget {
-  const new({required this.authenticationRepository, super.key});
+  const new({
+    required this.authenticationRepository,
+    required this.containersRepository,
+    super.key,
+  });
 
   final AuthenticationRepository authenticationRepository;
+  final ContainersRepository containersRepository;
 
   @override
   Widget build(BuildContext context) {
-    return RepositoryProvider.value(
-      value: authenticationRepository,
+    return MultiRepositoryProvider(
+      providers: [
+        RepositoryProvider.value(value: authenticationRepository),
+        RepositoryProvider.value(value: containersRepository),
+      ],
       child: BlocProvider(
         create: (_) =>
             AppBloc(authenticationRepository: authenticationRepository)

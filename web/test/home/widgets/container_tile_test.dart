@@ -1,0 +1,172 @@
+import 'package:containers_repository/containers_repository.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart' hide Container;
+import 'package:mocktail/mocktail.dart';
+import 'package:termote/home/home.dart';
+
+import '../../helpers/helpers.dart';
+
+void main() {
+  setUpAll(() => registerFallbackValue(const ContainersRequested()));
+
+  group('ContainerTile', () {
+    late ContainersBloc bloc;
+    late GoRouter goRouter;
+
+    setUp(() {
+      bloc = MockContainersBloc();
+      when(() => bloc.state).thenReturn(const ContainersState());
+      goRouter = MockGoRouter();
+    });
+
+    Future<void> pumpTile(
+      WidgetTester tester,
+      Container container, {
+      bool pending = false,
+    }) {
+      return tester.pumpApp(
+        Scaffold(
+          body: BlocProvider.value(
+            value: bloc,
+            child: ContainerTile(container: container, pending: pending),
+          ),
+        ),
+        goRouter: goRouter,
+      );
+    }
+
+    IconButton button(WidgetTester tester, String name) =>
+        tester.widget<IconButton>(
+          find.byKey(Key('containerTile_${name}_iconButton')),
+        );
+
+    testWidgets('shows the name, image, status and creation date', (
+      tester,
+    ) async {
+      await pumpTile(tester, testContainer());
+
+      expect(find.text('alpha'), findsOneWidget);
+      expect(find.text('ubuntu:24.04'), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
+      expect(find.text('Created Dec 9, 2026'), findsOneWidget);
+    });
+
+    testWidgets('pauses a running container', (tester) async {
+      await pumpTile(tester, testContainer());
+
+      expect(
+        find.byKey(const Key('containerTile_resume_iconButton')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const Key('containerTile_pause_iconButton')));
+
+      verify(() => bloc.add(const ContainerPauseRequested('a1'))).called(1);
+    });
+
+    testWidgets('resumes a paused container', (tester) async {
+      await pumpTile(tester, testContainer(status: ContainerStatus.stopped));
+
+      expect(find.text('Paused'), findsOneWidget);
+      expect(
+        find.byKey(const Key('containerTile_pause_iconButton')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.byKey(const Key('containerTile_resume_iconButton')),
+      );
+
+      verify(() => bloc.add(const ContainerResumeRequested('a1'))).called(1);
+    });
+
+    testWidgets('can resume a container in an unknown state', (tester) async {
+      await pumpTile(tester, testContainer(status: ContainerStatus.unknown));
+
+      expect(find.text('Unknown'), findsOneWidget);
+      expect(
+        find.byKey(const Key('containerTile_resume_iconButton')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('opens the terminal of a running container', (tester) async {
+      await pumpTile(tester, testContainer());
+
+      await tester.tap(find.byKey(const Key('containerTile_open_iconButton')));
+
+      verify(() => goRouter.go('/containers/a1/terminal')).called(1);
+    });
+
+    testWidgets('cannot open a container that is not running', (tester) async {
+      await pumpTile(tester, testContainer(status: ContainerStatus.stopped));
+      expect(button(tester, 'open').onPressed, isNull);
+    });
+
+    testWidgets('shows a spinner and disables actions while pending', (
+      tester,
+    ) async {
+      await pumpTile(tester, testContainer(), pending: true);
+
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(
+        find.byKey(const Key('containerTile_pause_iconButton')),
+        findsNothing,
+      );
+      expect(button(tester, 'delete').onPressed, isNull);
+      expect(button(tester, 'open').onPressed, isNull);
+    });
+
+    testWidgets('deletes the container once confirmed', (tester) async {
+      await pumpTile(tester, testContainer());
+
+      await tester.tap(
+        find.byKey(const Key('containerTile_delete_iconButton')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Delete alpha?'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const Key('deleteContainerDialog_confirm_button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      verify(() => bloc.add(const ContainerDeleteRequested('a1'))).called(1);
+    });
+
+    testWidgets('keeps the container when the deletion is cancelled', (
+      tester,
+    ) async {
+      await pumpTile(tester, testContainer());
+
+      await tester.tap(
+        find.byKey(const Key('containerTile_delete_iconButton')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('deleteContainerDialog_cancel_button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      verifyNever(() => bloc.add(any()));
+    });
+
+    testWidgets('keeps the container when the dialog is dismissed', (
+      tester,
+    ) async {
+      await pumpTile(tester, testContainer());
+
+      await tester.tap(
+        find.byKey(const Key('containerTile_delete_iconButton')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsNothing);
+      verifyNever(() => bloc.add(any()));
+    });
+  });
+}
