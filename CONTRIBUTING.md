@@ -12,9 +12,13 @@ Open an issue on GitHub. For bugs, include:
   browser;
 - relevant logs (`docker compose logs termote`), with secrets removed.
 
-**Security issues:** do not open a public issue. Contact the maintainer
-privately through their [GitHub profile](https://github.com/erickzanardo)
-instead.
+**Security vulnerabilities: never report them publicly.** Do not open an
+issue or pull request for them, and do not mention them in commits or
+discussions. Termote has root access to the host it runs on, so a public
+vulnerability puts every install at risk before a fix exists. Report it
+privately through
+[GitHub's private vulnerability reporting](https://github.com/erickzanardo/termote/security/advisories/new)
+instead. See [SECURITY.md](SECURITY.md) for why and how.
 
 ## Making changes
 

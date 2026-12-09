@@ -113,6 +113,14 @@ to the host.
 See [Security](docs/SELF_HOSTING.md#security) in the self-hosting guide for
 details.
 
+### Reporting a vulnerability
+
+**Never report a vulnerability in a public issue or pull request.** Because
+Termote has root access to its host, a public report hands attackers a way
+into every install before a fix exists. Report it privately through
+[GitHub's private vulnerability reporting](https://github.com/erickzanardo/termote/security/advisories/new).
+[SECURITY.md](SECURITY.md) explains the process.
+
 ## Documentation
 
 - [Self-hosting guide](docs/SELF_HOSTING.md): configuration reference, running
@@ -122,6 +130,7 @@ details.
 - [Architecture](docs/ARCHITECTURE.md): design decisions, API and terminal
   protocol.
 - [Contributing](CONTRIBUTING.md).
+- [Security policy](SECURITY.md): how to report a vulnerability privately.
 
 ## License
 
