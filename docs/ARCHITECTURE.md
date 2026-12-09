@@ -178,6 +178,47 @@ termote/
 
 Install flow: `git clone … && cp .env.example .env && docker compose up -d`.
 
+## CI
+
+Workflows live in `.github/workflows/` and run on pull requests and on pushes to
+`main`:
+
+| Workflow | Scope | What it runs |
+| --- | --- | --- |
+| `server.yml` | `server/**` | `go test -race ./...` and golangci-lint |
+| `web.yml` | `web/**` except `web/packages/**` | VGV `flutter_package` workflow: format, analyze, bloc lint, tests at 100% coverage |
+| `docker.yml` | every change | builds the root `Dockerfile` without pushing |
+
+Each package added under `web/packages/<name>/` gets its own workflow,
+`.github/workflows/<name>.yml`, scoped to that package's path:
+
+```yaml
+name: <name>
+
+on:
+  pull_request:
+    paths:
+      - "web/packages/<name>/**"
+      - ".github/workflows/<name>.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "web/packages/<name>/**"
+      - ".github/workflows/<name>.yml"
+
+jobs:
+  build:
+    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/flutter_package.yml@v2.1.0
+    with:
+      working_directory: web/packages/<name>
+      min_coverage: 100
+```
+
+Use `dart_package.yml` instead of `flutter_package.yml` for pure Dart packages.
+The app's `web.yml` ignores `web/packages/**`, so a package change only runs its own
+workflow; if the app depends on the package, also add the package path to `web.yml`.
+
 ## Milestones
 
 1. **M0 — Skeleton:** repo, Dockerfile, compose, Caddy, Go health endpoint, empty

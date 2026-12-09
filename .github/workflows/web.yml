@@ -1,0 +1,29 @@
+name: web
+
+on:
+  pull_request:
+    paths:
+      - "web/**"
+      - "!web/packages/**"
+      - ".github/workflows/web.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "web/**"
+      - "!web/packages/**"
+      - ".github/workflows/web.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: VeryGoodOpenSource/very_good_workflows/.github/workflows/flutter_package.yml@v2.1.0
+    with:
+      working_directory: web
+      flutter_channel: stable
+      min_coverage: 100
+      coverage_excludes: "lib/l10n/gen/*.dart"
+      run_bloc_lint: true
