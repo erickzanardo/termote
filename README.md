@@ -87,7 +87,8 @@ every variable.
 If a reverse proxy such as nginx or Traefik already runs on the server, turn
 Caddy off with `COMPOSE_PROFILES=` and point your proxy at `termote:8080`. See
 [Running without Caddy](docs/SELF_HOSTING.md#running-without-caddy) for the
-WebSocket and `X-Forwarded-For` settings it needs, and an nginx example.
+WebSocket and `X-Forwarded-For` settings it needs, and an nginx example. If it
+is Caddy, see [Using an existing Caddy](docs/SELF_HOSTING.md#using-an-existing-caddy).
 
 ## Security
 
