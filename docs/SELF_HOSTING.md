@@ -69,10 +69,22 @@ Never set these in production. See the [development guide](DEVELOPMENT.md).
 ## Running without Caddy
 
 If the server already runs a reverse proxy (nginx, Traefik, HAProxy, another
-Caddy), you can use it instead of the bundled Caddy.
+Caddy), you can use it instead of the bundled Caddy. For Caddy, follow
+[Using an existing Caddy](#using-an-existing-caddy); for other
+proxies, the steps below and the [nginx example](#nginx-example) apply.
 
 1. Set `COMPOSE_PROFILES=` (empty) in `.env` so the `caddy` service is
-   skipped. `TERMOTE_DOMAIN` is then unused.
+   skipped. `TERMOTE_DOMAIN` is then unused. Edit the existing
+   `COMPOSE_PROFILES=caddy` line rather than adding a new one: if the variable
+   appears twice, the last one wins. Check that only `termote` is left:
+
+   ```sh
+   docker compose config --services
+   ```
+
+   If `caddy` is still listed, look for another `COMPOSE_PROFILES` line in
+   `.env` (`grep COMPOSE_PROFILES .env`) and for a `COMPOSE_PROFILES`
+   variable exported in your shell, which takes precedence over `.env`.
 2. Make `termote:8080` reachable from your proxy, in one of two ways:
    - **Proxy in Docker:** attach your proxy container to the external
      `termote-proxy` network and proxy to `http://termote:8080`.
@@ -175,6 +187,134 @@ server {
 }
 ```
 
+### Using an existing Caddy
+
+If Caddy already serves other sites on the server, add Termote to it instead
+of running the bundled one, which would fail to start because ports 80 and 443
+are taken. Caddy handles HTTPS, the HTTP redirect, WebSocket upgrades, the
+`Host` header and `X-Forwarded-For` correctly by default, so you only add a
+site block.
+
+**Before you start:**
+
+- Set `COMPOSE_PROFILES=` (empty) in `.env` and check it with
+  `docker compose config --services`, as described in
+  [Running without Caddy](#running-without-caddy).
+- Use a dedicated subdomain, such as `termote.example.com`. Termote must be
+  served at the root of its host: sub-paths like `example.com/termote` are not
+  supported.
+- Create the DNS records first and wait until they resolve, so Caddy can get a
+  certificate on its first try:
+  - an `A` record pointing at the server's public IPv4 address;
+  - an `AAAA` record **only** if the server has a public IPv6 address that
+    Caddy answers on. A wrong `AAAA` record breaks certificate issuance,
+    because Let's Encrypt prefers IPv6 when one exists.
+
+  ```sh
+  dig +short A termote.example.com     # the server's IPv4 address
+  dig +short AAAA termote.example.com  # empty, or the server's IPv6 address
+  ```
+
+Then follow the steps for where your Caddy runs.
+
+#### Caddy installed on the host
+
+1. Publish Termote on loopback only, with a `docker-compose.override.yml` next
+   to `docker-compose.yml`. Pick a port that is free on the host; this example
+   uses `8080`:
+
+   ```yaml
+   services:
+     termote:
+       ports:
+         - "127.0.0.1:8080:8080"
+   ```
+
+   Never publish it as `8080:8080`, which listens on every interface. Apply it
+   with `docker compose up -d`.
+
+2. Add a site block to your Caddyfile (usually `/etc/caddy/Caddyfile`), using
+   the same port. The `header` block matches the bundled
+   [`Caddyfile`](../Caddyfile):
+
+   ```caddyfile
+   termote.example.com {
+   	encode zstd gzip
+
+   	header {
+   		# Cross-origin isolation lets Flutter's Skwasm renderer run multi-threaded.
+   		Cross-Origin-Opener-Policy "same-origin"
+   		Cross-Origin-Embedder-Policy "require-corp"
+   		Strict-Transport-Security "max-age=31536000"
+   		X-Content-Type-Options "nosniff"
+   		Referrer-Policy "same-origin"
+   		-Server
+   	}
+
+   	# Flush immediately so terminal output is not buffered.
+   	reverse_proxy 127.0.0.1:8080 {
+   		flush_interval -1
+   	}
+   }
+   ```
+
+3. Validate the configuration, and reload Caddy only if it is valid, so a
+   typo does not take your other sites down:
+
+   ```sh
+   caddy validate --config /etc/caddy/Caddyfile
+   sudo systemctl reload caddy
+   ```
+
+#### Caddy running in Docker
+
+Your Caddy container reaches Termote over the `termote-proxy` network, so
+nothing is published on the host.
+
+1. Start Termote first (`docker compose up -d`), which creates the
+   `termote-proxy` network.
+
+2. Attach your Caddy service to that network as an external network, in the
+   compose file that runs it:
+
+   ```yaml
+   services:
+     caddy:
+       # ...
+       networks:
+         - default        # keep the networks Caddy already uses
+         - termote-proxy
+
+   networks:
+     termote-proxy:
+       external: true
+   ```
+
+   If the service had no `networks:` key before, it was only on `default`;
+   list `default` explicitly as above, or it loses access to your other
+   services. Recreate it with `docker compose up -d caddy`.
+
+3. Add the same site block as for a host install, but proxy to the `termote`
+   service by name:
+
+   ```caddyfile
+   termote.example.com {
+   	# encode and header blocks as above
+
+   	reverse_proxy termote:8080 {
+   		flush_interval -1
+   	}
+   }
+   ```
+
+4. Validate and reload from inside the container (adjust the path if your
+   Caddyfile is mounted elsewhere):
+
+   ```sh
+   docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile
+   docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+   ```
+
 ## Security
 
 Read this section before exposing Termote to the internet.
@@ -254,6 +394,17 @@ Do not run untrusted code in them as if they were a sandbox.
   bad variable in `.env`.
 - **Caddy cannot get a certificate.** Check that `TERMOTE_DOMAIN` resolves to
   the server's public IP and that ports 80 and 443 are open in any firewall.
+  If the domain has an `AAAA` record, it must point at this server's IPv6
+  address; otherwise remove it (`dig +short AAAA <domain>`).
+- **`failed to bind host port 0.0.0.0:80/tcp: address already in use`.** The
+  bundled Caddy started while another proxy already uses ports 80 and 443. If
+  you meant to use your own proxy, `COMPOSE_PROFILES` still contains `caddy`,
+  usually because a second `COMPOSE_PROFILES=caddy` line further down in
+  `.env` overrides the empty one (the last line wins). Keep a single
+  `COMPOSE_PROFILES=` line, check that `docker compose config --services`
+  lists only `termote`, and remove the failed container with
+  `docker compose --profile caddy rm -f caddy`. See
+  [Running without Caddy](#running-without-caddy).
 - **Login succeeds but you are sent back to the login page.** The page is
   served over plain HTTP, so the browser drops the `Secure` cookie. Use HTTPS.
 - **The terminal does not connect.** Your proxy is not forwarding WebSocket
