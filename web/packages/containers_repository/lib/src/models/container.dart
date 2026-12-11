@@ -33,6 +33,7 @@ class Container {
     required this.image,
     required this.status,
     required this.createdAt,
+    this.memory = 0,
   });
 
   /// The Docker container id.
@@ -50,6 +51,9 @@ class Container {
   /// When the container was created.
   final DateTime createdAt;
 
+  /// The memory limit in bytes; `0` means unlimited.
+  final int memory;
+
   /// Returns a copy of this container with the given fields replaced.
   Container copyWith({ContainerStatus? status}) => Container(
     id: id,
@@ -57,6 +61,7 @@ class Container {
     image: image,
     status: status ?? this.status,
     createdAt: createdAt,
+    memory: memory,
   );
 
   @override
@@ -66,13 +71,14 @@ class Container {
       other.name == name &&
       other.image == image &&
       other.status == status &&
-      other.createdAt == createdAt;
+      other.createdAt == createdAt &&
+      other.memory == memory;
 
   @override
-  int get hashCode => Object.hash(id, name, image, status, createdAt);
+  int get hashCode => Object.hash(id, name, image, status, createdAt, memory);
 
   @override
   String toString() =>
       'Container(id: $id, name: $name, image: $image, '
-      'status: $status, createdAt: $createdAt)';
+      'status: $status, createdAt: $createdAt, memory: $memory)';
 }

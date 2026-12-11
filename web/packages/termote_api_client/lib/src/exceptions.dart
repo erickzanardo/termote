@@ -88,4 +88,7 @@ abstract final class ApiErrorCodes {
 
   /// The image could not be pulled because of a registry or network error.
   static const imagePullFailed = 'image_pull_failed';
+
+  /// The memory limit is below the minimum or above the maximum.
+  static const invalidMemory = 'invalid_memory';
 }

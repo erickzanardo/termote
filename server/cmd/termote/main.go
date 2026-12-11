@@ -68,6 +68,7 @@ func run(logger *slog.Logger) error {
 		Docker:       docker,
 		DefaultImage: cfg.DefaultImage,
 		Memory:       cfg.ContainerMemory,
+		MemoryMax:    cfg.ContainerMemoryMax,
 		CPUs:         cfg.ContainerCPUs,
 		Logger:       logger,
 	})

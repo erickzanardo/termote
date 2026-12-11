@@ -10,17 +10,22 @@ class MockContainersBloc extends MockBloc<ContainersEvent, ContainersState>
 class MockCreateContainerCubit extends MockCubit<CreateContainerState>
     implements CreateContainerCubit;
 
+class MockChangeMemoryCubit extends MockCubit<ChangeMemoryState>
+    implements ChangeMemoryCubit;
+
 /// A container to render in tests.
 Container testContainer({
   String id = 'a1',
   String name = 'alpha',
   ContainerStatus status = ContainerStatus.running,
+  int memory = 0,
 }) => Container(
   id: id,
   name: name,
   image: 'ubuntu:24.04',
   status: status,
   createdAt: DateTime(2026, 12, 9, 12),
+  memory: memory,
 );
 
 class MockTerminalBloc extends MockBloc<TerminalEvent, TerminalState>

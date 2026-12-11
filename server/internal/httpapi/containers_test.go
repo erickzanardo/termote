@@ -24,6 +24,7 @@ type fakeContainers struct {
 	err       error
 	gotName   string
 	gotImage  string
+	gotMemory int64
 	gotID     string
 	gotAction string
 }
@@ -48,9 +49,23 @@ func (f *fakeContainers) Get(_ context.Context, id string) (containers.Container
 	return f.get, nil
 }
 
-func (f *fakeContainers) Create(_ context.Context, name, image string) (containers.Container, error) {
-	f.gotName, f.gotImage = name, image
+func (f *fakeContainers) Create(_ context.Context, name, image string, memory int64) (containers.Container, error) {
+	f.gotName, f.gotImage, f.gotMemory = name, image, memory
 	return sample, f.err
+}
+
+func (f *fakeContainers) SetMemory(_ context.Context, id string, memory int64) (containers.Container, error) {
+	f.gotID, f.gotAction, f.gotMemory = id, "set-memory", memory
+	if f.err != nil {
+		return containers.Container{}, f.err
+	}
+	c := sample
+	c.Memory = memory
+	return c, nil
+}
+
+func (f *fakeContainers) MemoryLimits() containers.MemoryLimits {
+	return containers.MemoryLimits{Default: 1 << 30, Min: 6 << 20, Max: 4 << 30}
 }
 
 func (f *fakeContainers) Pause(_ context.Context, id string) error {
@@ -91,6 +106,8 @@ func TestContainersRequireAuth(t *testing.T) {
 		{http.MethodPost, "/api/containers/abc/pause"},
 		{http.MethodPost, "/api/containers/abc/resume"},
 		{http.MethodDelete, "/api/containers/abc"},
+		{http.MethodPatch, "/api/containers/abc"},
+		{http.MethodGet, "/api/limits"},
 	} {
 		if rec := do(t, h, tc.method, tc.path); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s: status = %d, want 401", tc.method, tc.path, rec.Code)
@@ -107,7 +124,7 @@ func TestContainersList(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
-	want := `{"containers":[{"id":"abc","name":"dev","image":"ubuntu:24.04","status":"running","createdAt":"2026-01-02T03:04:05Z"}]}`
+	want := `{"containers":[{"id":"abc","name":"dev","image":"ubuntu:24.04","status":"running","createdAt":"2026-01-02T03:04:05Z","memory":0}]}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Fatalf("body = %s, want %s", got, want)
 	}
@@ -138,10 +155,93 @@ func TestContainersCreate(t *testing.T) {
 		t.Fatalf("body = %s (%v)", rec.Body, err)
 	}
 
-	// image is optional.
+	// image and memory are optional.
 	rec = doReq(t, h, postCreate(t, `{"name":"dev"}`, c))
-	if rec.Code != http.StatusCreated || svc.gotImage != "" {
-		t.Fatalf("status = %d, image = %q", rec.Code, svc.gotImage)
+	if rec.Code != http.StatusCreated || svc.gotImage != "" || svc.gotMemory != 0 {
+		t.Fatalf("status = %d, image = %q, memory = %d", rec.Code, svc.gotImage, svc.gotMemory)
+	}
+
+	rec = doReq(t, h, postCreate(t, `{"name":"dev","memory":2147483648}`, c))
+	if rec.Code != http.StatusCreated || svc.gotMemory != 2<<30 {
+		t.Fatalf("status = %d, memory = %d", rec.Code, svc.gotMemory)
+	}
+}
+
+func TestContainersCreateZeroMemory(t *testing.T) {
+	svc := &fakeContainers{}
+	h := newContainersRouter(svc)
+	rec := doReq(t, h, postCreate(t, `{"name":"dev","memory":0}`, loginCookie(t, h)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if code, _ := decodeError(t, rec); code != "invalid_memory" {
+		t.Fatalf("code = %q", code)
+	}
+	if svc.gotName != "" {
+		t.Fatal("Create called")
+	}
+}
+
+func patchContainer(t *testing.T, path, body string, c *http.Cookie) *http.Request {
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, path, strings.NewReader(body))
+	r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+	return r
+}
+
+func TestContainersUpdateMemory(t *testing.T) {
+	svc := &fakeContainers{}
+	h := newContainersRouter(svc)
+	c := loginCookie(t, h)
+
+	rec := doReq(t, h, patchContainer(t, "/api/containers/abc", `{"memory":2147483648}`, c))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if svc.gotID != "abc" || svc.gotAction != "set-memory" || svc.gotMemory != 2<<30 {
+		t.Fatalf("called %s(%q, %d)", svc.gotAction, svc.gotID, svc.gotMemory)
+	}
+	var got containers.Container
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Memory != 2<<30 || got.ID != "abc" {
+		t.Fatalf("body = %s (%v)", rec.Body, err)
+	}
+
+	for _, body := range []string{"", "{}", `{"memory":"1g"}`, `{"memory":1,"cpus":2}`, `{"memory":1} {}`} {
+		svc.gotAction = ""
+		rec := doReq(t, h, patchContainer(t, "/api/containers/abc", body, c))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("body %q: status = %d, want 400", body, rec.Code)
+		}
+		if svc.gotAction != "" {
+			t.Errorf("body %q: service called", body)
+		}
+	}
+
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{containers.ErrNotFound, http.StatusNotFound, "container_not_found"},
+		{fmt.Errorf("%w: the minimum is 6 MiB", containers.ErrInvalidMemory), http.StatusBadRequest, "invalid_memory"},
+		{errors.New("boom"), http.StatusBadGateway, "docker_error"},
+	} {
+		svc.err = tc.err
+		rec := doReq(t, h, patchContainer(t, "/api/containers/abc", `{"memory":1}`, c))
+		if rec.Code != tc.status {
+			t.Errorf("%v: status = %d, want %d", tc.err, rec.Code, tc.status)
+		}
+		if code, _ := decodeError(t, rec); code != tc.code {
+			t.Errorf("%v: code = %q, want %q", tc.err, code, tc.code)
+		}
+	}
+}
+
+func TestLimits(t *testing.T) {
+	h := newContainersRouter(&fakeContainers{})
+	rec := doReq(t, h, authed(t, http.MethodGet, "/api/limits", loginCookie(t, h)))
+	want := `{"memory":{"default":1073741824,"min":6291456,"max":4294967296}}`
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+		t.Fatalf("status = %d, body = %s, want %s", rec.Code, got, want)
 	}
 }
 
@@ -170,6 +270,7 @@ func TestContainersErrors(t *testing.T) {
 		{containers.ErrNameConflict, http.StatusConflict, "name_conflict", containers.ErrNameConflict.Error()},
 		{containers.ErrInvalidName, http.StatusBadRequest, "invalid_name", containers.ErrInvalidName.Error()},
 		{containers.ErrInvalidImage, http.StatusBadRequest, "invalid_image", containers.ErrInvalidImage.Error()},
+		{fmt.Errorf("%w: the maximum is 4096 MiB", containers.ErrInvalidMemory), http.StatusBadRequest, "invalid_memory", "invalid memory limit: the maximum is 4096 MiB"},
 		{
 			&containers.ImageError{Image: "nope:1", Err: fmt.Errorf("%w: secret detail", containers.ErrImageNotFound)},
 			http.StatusUnprocessableEntity, "image_not_found", `image "nope:1" not found, or it requires registry credentials`,

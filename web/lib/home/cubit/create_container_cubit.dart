@@ -1,6 +1,7 @@
 import 'package:bloc/bloc.dart';
 import 'package:containers_repository/containers_repository.dart';
 import 'package:equatable/equatable.dart';
+import 'package:termote/home/memory/memory_input.dart';
 
 part 'create_container_state.dart';
 
@@ -15,6 +16,30 @@ class CreateContainerCubit extends Cubit<CreateContainerState> {
 
   void imageChanged(String image) =>
       emit(_edited(state.copyWith(image: image)));
+
+  void memoryChanged(String memory) =>
+      emit(_edited(state.copyWith(memory: memory)));
+
+  /// Loads the memory limits, and fills in the default limit unless a value
+  /// was typed already. Without them, the field accepts any size from
+  /// Docker's minimum.
+  Future<void> loadMemoryLimits() async {
+    try {
+      final limits = await _containersRepository.memoryLimits();
+      if (isClosed) return;
+      emit(
+        state.copyWith(
+          memoryLimits: limits,
+          memory: state.memory.isEmpty && limits.defaultMemory > 0
+              ? MemorySize.format(limits.defaultMemory)
+              : null,
+        ),
+      );
+    } on ContainersFailure catch (failure, stackTrace) {
+      if (isClosed) return;
+      addError(failure, stackTrace);
+    }
+  }
 
   /// Editing a field clears the error of the previous attempt.
   CreateContainerState _edited(CreateContainerState state) =>
@@ -40,6 +65,7 @@ class CreateContainerCubit extends Cubit<CreateContainerState> {
       final container = await _containersRepository.createContainer(
         name: state.name.trim(),
         image: image.isEmpty ? null : image,
+        memory: MemorySize.parse(state.memory),
       );
       if (isClosed) return;
       emit(

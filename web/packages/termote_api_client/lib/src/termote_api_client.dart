@@ -83,14 +83,22 @@ class TermoteApiClient {
     return _decode<List<ContainerDto>>(response, ContainerDto.listFromJson);
   }
 
+  /// Returns the memory limits a container may be given.
+  Future<MemoryLimitsDto> memoryLimits() async {
+    final response = await _send(() => _httpClient.get(_uri('api/limits')));
+    return _decode<MemoryLimitsDto>(response, MemoryLimitsDto.fromJson);
+  }
+
   /// Creates and starts a container called [name].
   ///
-  /// When [image] is omitted or blank the server uses its default image.
+  /// When [image] is omitted or blank the server uses its default image, and
+  /// when [memory] (a limit in bytes) is omitted its default memory limit.
   /// A name conflict surfaces as a [ServerException] with status code `409`,
   /// an unknown image as one with the [ApiErrorCodes.imageNotFound] code.
   Future<ContainerDto> createContainer({
     required String name,
     String? image,
+    int? memory,
   }) async {
     final trimmedImage = image?.trim();
     final requestImage = trimmedImage == null || trimmedImage.isEmpty
@@ -100,7 +108,27 @@ class TermoteApiClient {
       () => _httpClient.post(
         _uri('api/containers'),
         headers: _jsonHeaders,
-        body: jsonEncode({'name': name, 'image': ?requestImage}),
+        body: jsonEncode({
+          'name': name,
+          'image': ?requestImage,
+          'memory': ?memory,
+        }),
+      ),
+    );
+    return _decode<ContainerDto>(response, ContainerDto.fromJson);
+  }
+
+  /// Sets the memory limit of the container with [id] to [memory] bytes,
+  /// keeping its filesystem and processes. Returns the updated container.
+  ///
+  /// A limit out of range surfaces as a [ServerException] with the
+  /// [ApiErrorCodes.invalidMemory] code.
+  Future<ContainerDto> updateContainerMemory(String id, int memory) async {
+    final response = await _send(
+      () => _httpClient.patch(
+        _containerUri(id),
+        headers: _jsonHeaders,
+        body: jsonEncode({'memory': memory}),
       ),
     );
     return _decode<ContainerDto>(response, ContainerDto.fromJson);

@@ -27,6 +27,7 @@ const (
 	CodeNameConflict         = "name_conflict"
 	CodeInvalidName          = "invalid_name"
 	CodeInvalidImage         = "invalid_image"
+	CodeInvalidMemory        = "invalid_memory"
 	CodeImageNotFound        = "image_not_found"
 	CodeImagePullFailed      = "image_pull_failed"
 	CodeContainerStartFailed = "container_start_failed"

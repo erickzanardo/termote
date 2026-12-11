@@ -15,6 +15,7 @@ class ContainerDto {
     required this.image,
     required this.status,
     required this.createdAt,
+    required this.memory,
   });
 
   /// Builds a [ContainerDto] from its JSON representation.
@@ -27,6 +28,7 @@ class ContainerDto {
       image: _string(json, 'image'),
       status: _string(json, 'status'),
       createdAt: _utcDate(json, 'createdAt'),
+      memory: _int(json, 'memory'),
     );
   }
 
@@ -59,6 +61,14 @@ class ContainerDto {
     return date;
   }
 
+  static int _int(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    if (value is! int) {
+      throw FormatException('Expected "$key" to be an integer');
+    }
+    return value;
+  }
+
   static String _string(Map<String, dynamic> json, String key) {
     final value = json[key];
     if (value is! String) {
@@ -82,6 +92,9 @@ class ContainerDto {
   /// When the container was created.
   final DateTime createdAt;
 
+  /// The memory limit in bytes; `0` means unlimited.
+  final int memory;
+
   /// The JSON representation of this container.
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -89,6 +102,7 @@ class ContainerDto {
     'image': image,
     'status': status,
     'createdAt': createdAt.toUtc().toIso8601String(),
+    'memory': memory,
   };
 
   @override
@@ -98,13 +112,14 @@ class ContainerDto {
       other.name == name &&
       other.image == image &&
       other.status == status &&
-      other.createdAt == createdAt;
+      other.createdAt == createdAt &&
+      other.memory == memory;
 
   @override
-  int get hashCode => Object.hash(id, name, image, status, createdAt);
+  int get hashCode => Object.hash(id, name, image, status, createdAt, memory);
 
   @override
   String toString() =>
       'ContainerDto(id: $id, name: $name, image: $image, '
-      'status: $status, createdAt: $createdAt)';
+      'status: $status, createdAt: $createdAt, memory: $memory)';
 }

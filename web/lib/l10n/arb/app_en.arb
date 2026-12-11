@@ -299,5 +299,85 @@
     "terminalLeaveDialogLeaveButton": "Leave",
     "@terminalLeaveDialogLeaveButton": {
         "description": "Button that leaves the terminal page, ending the shell"
+    },
+    "containerMemory": "Memory: {size}",
+    "@containerMemory": {
+        "description": "Memory limit of a container, such as 1 GB",
+        "placeholders": {
+            "size": {
+                "type": "String"
+            }
+        }
+    },
+    "containerMemoryUnlimited": "No memory limit",
+    "@containerMemoryUnlimited": {
+        "description": "Shown for a container without a memory limit"
+    },
+    "containerChangeMemoryTooltip": "Change memory",
+    "@containerChangeMemoryTooltip": {
+        "description": "Tooltip of the button that changes a container's memory limit"
+    },
+    "memoryFieldLabel": "Memory limit",
+    "@memoryFieldLabel": {
+        "description": "Label of the memory limit field"
+    },
+    "memoryFieldHelper": "A size such as 512m or 2g.",
+    "@memoryFieldHelper": {
+        "description": "Helper text of the memory limit field"
+    },
+    "createContainerMemoryHelper": "A size such as 512m or 2g. Leave blank for the server's default.",
+    "@createContainerMemoryHelper": {
+        "description": "Helper text of the memory limit field when creating a container"
+    },
+    "memoryFieldInvalid": "Enter a size such as 512m or 2g.",
+    "@memoryFieldInvalid": {
+        "description": "Shown when the memory limit is not a size"
+    },
+    "memoryFieldTooSmall": "The minimum is {size}.",
+    "@memoryFieldTooSmall": {
+        "description": "Shown when the memory limit is below the minimum",
+        "placeholders": {
+            "size": {
+                "type": "String"
+            }
+        }
+    },
+    "memoryFieldTooLarge": "The maximum is {size}.",
+    "@memoryFieldTooLarge": {
+        "description": "Shown when the memory limit is above the maximum",
+        "placeholders": {
+            "size": {
+                "type": "String"
+            }
+        }
+    },
+    "changeMemoryDialogTitle": "Memory limit of {name}",
+    "@changeMemoryDialogTitle": {
+        "description": "Title of the dialog that changes a container's memory limit",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "changeMemoryDialogMessage": "A running container gets the new limit right away, a stopped one when it starts. Its files and processes are kept.",
+    "@changeMemoryDialogMessage": {
+        "description": "Explains when a new memory limit applies"
+    },
+    "changeMemoryLowerWarning": "This lowers the limit. If the container uses more memory than that, the system may kill some of its processes.",
+    "@changeMemoryLowerWarning": {
+        "description": "Warns that lowering the memory limit may kill processes"
+    },
+    "changeMemorySubmitButton": "Save",
+    "@changeMemorySubmitButton": {
+        "description": "Label of the button that saves the new memory limit"
+    },
+    "changeMemoryInProgressLabel": "Saving the memory limit",
+    "@changeMemoryInProgressLabel": {
+        "description": "Accessibility label of the progress indicator while saving a memory limit"
+    },
+    "changeMemoryInvalidError": "The server rejected the memory limit.",
+    "@changeMemoryInvalidError": {
+        "description": "Shown when the server rejects the memory limit without giving a reason"
     }
 }

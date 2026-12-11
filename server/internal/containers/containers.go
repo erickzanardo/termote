@@ -58,6 +58,9 @@ var (
 	ErrNameConflict = errors.New("a container with this name already exists")
 	ErrInvalidName  = errors.New("invalid container name: use 2-63 letters, digits, '_', '.' or '-', starting with a letter or digit")
 	ErrInvalidImage = errors.New("invalid image reference")
+	// ErrInvalidMemory is returned, wrapped with the reason, for a memory
+	// limit below Docker's minimum or above the configured maximum.
+	ErrInvalidMemory = errors.New("invalid memory limit")
 	// ErrImageNotFound wraps pull failures where the registry reports that
 	// the image does not exist or refuses access to it: the user's mistake.
 	// Errors wrapping it are *ImageError.
@@ -80,6 +83,7 @@ type Docker interface {
 	ContainerStop(ctx context.Context, containerID string, options client.ContainerStopOptions) (client.ContainerStopResult, error)
 	ContainerUnpause(ctx context.Context, containerID string, options client.ContainerUnpauseOptions) (client.ContainerUnpauseResult, error)
 	ContainerRemove(ctx context.Context, containerID string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
+	ContainerUpdate(ctx context.Context, containerID string, options client.ContainerUpdateOptions) (client.ContainerUpdateResult, error)
 	ImageInspect(ctx context.Context, imageID string, inspectOpts ...client.ImageInspectOption) (client.ImageInspectResult, error)
 	ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error)
 	NetworkInspect(ctx context.Context, networkID string, options client.NetworkInspectOptions) (client.NetworkInspectResult, error)
@@ -95,14 +99,33 @@ type Container struct {
 	Image   string    `json:"image"`
 	Status  string    `json:"status"`
 	Created time.Time `json:"createdAt"`
+	// Memory is the memory limit in bytes; 0 means unlimited.
+	Memory int64 `json:"memory"`
+}
+
+// MinMemory is Docker's minimum memory limit.
+const MinMemory = 6 << 20
+
+// MemoryLimits are the memory limits users may choose from, in bytes.
+type MemoryLimits struct {
+	// Default applies when a container is created without a memory limit;
+	// 0 means unlimited.
+	Default int64 `json:"default"`
+	// Min is the smallest limit accepted.
+	Min int64 `json:"min"`
+	// Max is the largest limit accepted; 0 means no maximum.
+	Max int64 `json:"max"`
 }
 
 // Options configures the Service.
 type Options struct {
 	Docker       Docker
 	DefaultImage string
-	// Memory is the memory limit in bytes for new containers; 0 means none.
+	// Memory is the default memory limit in bytes for new containers; 0
+	// means none.
 	Memory int64
+	// MemoryMax is the largest memory limit accepted; 0 means no maximum.
+	MemoryMax int64
 	// CPUs is the CPU limit for new containers; 0 means none.
 	CPUs   float64
 	Logger *slog.Logger
@@ -113,6 +136,7 @@ type Service struct {
 	docker       Docker
 	defaultImage string
 	memory       int64
+	memoryMax    int64
 	nanoCPUs     int64
 	logger       *slog.Logger
 }
@@ -127,6 +151,7 @@ func New(opts Options) *Service {
 		docker:       opts.Docker,
 		defaultImage: opts.DefaultImage,
 		memory:       opts.Memory,
+		memoryMax:    opts.MemoryMax,
 		nanoCPUs:     int64(opts.CPUs * 1e9),
 		logger:       logger,
 	}
@@ -142,6 +167,31 @@ var idRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 // ValidName reports whether name is acceptable for a new container.
 func ValidName(name string) bool { return nameRE.MatchString(name) }
+
+// MemoryLimits returns the memory limits users may choose from.
+func (s *Service) MemoryLimits() MemoryLimits {
+	return MemoryLimits{Default: s.memory, Min: MinMemory, Max: s.memoryMax}
+}
+
+// checkMemory returns an error wrapping ErrInvalidMemory unless memory is
+// within the accepted limits.
+func (s *Service) checkMemory(memory int64) error {
+	if memory < MinMemory {
+		return fmt.Errorf("%w: the minimum is 6 MiB", ErrInvalidMemory)
+	}
+	if s.memoryMax > 0 && memory > s.memoryMax {
+		return fmt.Errorf("%w: the maximum is %d MiB", ErrInvalidMemory, s.memoryMax>>20)
+	}
+	return nil
+}
+
+// memoryResources sets the memory limit with no swap: MemorySwap counts
+// memory plus swap, so setting it equal to Memory leaves no room for swap.
+// Setting both also keeps updates working: Docker defaults the swap limit to
+// twice the memory limit, and refuses a memory limit above the swap limit.
+func memoryResources(memory int64) container.Resources {
+	return container.Resources{Memory: memory, MemorySwap: memory}
+}
 
 // List returns the managed containers, running or not.
 func (s *Service) List(ctx context.Context) ([]Container, error) {
@@ -163,12 +213,21 @@ func (s *Service) List(ctx context.Context) ([]Container, error) {
 		if len(c.Names) > 0 {
 			name = strings.TrimPrefix(c.Names[0], "/")
 		}
+		// The list has no resource limits: read them from an inspect.
+		info, err := s.docker.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+		if cerrdefs.IsNotFound(err) {
+			continue // removed since the list
+		}
+		if err != nil {
+			return nil, fmt.Errorf("inspect container: %w", err)
+		}
 		out = append(out, Container{
 			ID:      c.ID,
 			Name:    name,
 			Image:   c.Image,
 			Status:  status(c.State),
 			Created: time.Unix(c.Created, 0).UTC(),
+			Memory:  memoryOf(info.Container),
 		})
 	}
 	return out, nil
@@ -185,8 +244,9 @@ func (s *Service) Get(ctx context.Context, id string) (Container, error) {
 }
 
 // Create pulls image if needed, then creates and starts a managed container.
-// An empty image means the default image.
-func (s *Service) Create(ctx context.Context, name, image string) (Container, error) {
+// An empty image means the default image, a memory of 0 the default memory
+// limit.
+func (s *Service) Create(ctx context.Context, name, image string, memory int64) (Container, error) {
 	if !ValidName(name) {
 		return Container{}, ErrInvalidName
 	}
@@ -196,6 +256,13 @@ func (s *Service) Create(ctx context.Context, name, image string) (Container, er
 	if _, err := reference.ParseNormalizedNamed(image); err != nil {
 		return Container{}, fmt.Errorf("%w: %q", ErrInvalidImage, image)
 	}
+	if memory == 0 {
+		memory = s.memory
+	} else if err := s.checkMemory(memory); err != nil {
+		return Container{}, err
+	}
+	resources := memoryResources(memory)
+	resources.NanoCPUs = s.nanoCPUs
 
 	if err := s.ensureImage(ctx, image); err != nil {
 		return Container{}, err
@@ -218,10 +285,7 @@ func (s *Service) Create(ctx context.Context, name, image string) (Container, er
 		HostConfig: &container.HostConfig{
 			Init:        &init,
 			NetworkMode: container.NetworkMode(WorkloadsNetwork),
-			Resources: container.Resources{
-				Memory:   s.memory,
-				NanoCPUs: s.nanoCPUs,
-			},
+			Resources:   resources,
 		},
 	})
 	if err != nil {
@@ -259,6 +323,32 @@ func (s *Service) discard(ctx context.Context, id string) {
 	if _, err := s.docker.ContainerRemove(ctx, id, removeOptions); err != nil {
 		s.logger.Error("remove container after failed start", slog.String("id", id), slog.Any("error", err))
 	}
+}
+
+// SetMemory changes the memory limit of the managed container identified by
+// id, without restarting it: a running container gets the new limit at once,
+// a stopped one at its next start. Its filesystem and processes are kept.
+//
+// A limit below what the container uses makes the kernel reclaim memory, and
+// kill processes when it cannot.
+func (s *Service) SetMemory(ctx context.Context, id string, memory int64) (Container, error) {
+	if err := s.checkMemory(memory); err != nil {
+		return Container{}, err
+	}
+	info, err := s.inspectManaged(ctx, id)
+	if err != nil {
+		return Container{}, err
+	}
+	resources := memoryResources(memory)
+	res, err := s.docker.ContainerUpdate(ctx, info.ID, client.ContainerUpdateOptions{Resources: &resources})
+	if err != nil {
+		return Container{}, s.wrap("update container", err)
+	}
+	for _, w := range res.Warnings {
+		s.logger.Warn("container update", slog.String("id", info.ID), slog.String("warning", w))
+	}
+	s.logger.Info("container memory changed", slog.String("id", info.ID), slog.Int64("memory", memory))
+	return s.Get(ctx, info.ID)
 }
 
 // Pause stops the managed container identified by id. Its filesystem is kept.
@@ -416,7 +506,16 @@ func fromInspect(info container.InspectResponse) Container {
 	if t, err := time.Parse(time.RFC3339Nano, info.Created); err == nil {
 		c.Created = t.UTC().Truncate(time.Second)
 	}
+	c.Memory = memoryOf(info)
 	return c
+}
+
+// memoryOf returns the memory limit of a container; 0 means unlimited.
+func memoryOf(info container.InspectResponse) int64 {
+	if info.HostConfig == nil {
+		return 0
+	}
+	return info.HostConfig.Memory
 }
 
 // status maps Docker's states to the API's: created and exited containers are

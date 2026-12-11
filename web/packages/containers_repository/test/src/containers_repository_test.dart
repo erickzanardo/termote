@@ -14,6 +14,7 @@ ContainerDto _dto({String id = 'abc123', String status = 'running'}) =>
       image: 'ubuntu:24.04',
       status: status,
       createdAt: _createdAt,
+      memory: 1073741824,
     );
 
 Container _container({
@@ -25,6 +26,7 @@ Container _container({
   image: 'ubuntu:24.04',
   status: status,
   createdAt: _createdAt,
+  memory: 1073741824,
 );
 
 void main() {
@@ -110,6 +112,14 @@ void main() {
         );
       });
 
+      test('passes the memory', () async {
+        when(() => apiClient.createContainer(name: 'dev', memory: 1024))
+            .thenAnswer((_) async => _dto());
+        await repository.createContainer(name: 'dev', memory: 1024);
+        verify(() => apiClient.createContainer(name: 'dev', memory: 1024))
+            .called(1);
+      });
+
       test('passes no image when not given', () async {
         when(() => apiClient.createContainer(name: 'dev'))
             .thenAnswer((_) async => _dto());
@@ -158,6 +168,68 @@ void main() {
               'invalid name',
             ),
           ),
+        );
+      });
+    });
+
+    group('memoryLimits', () {
+      test('maps the api limits', () async {
+        when(() => apiClient.memoryLimits()).thenAnswer(
+          (_) async =>
+              const MemoryLimitsDto(defaultMemory: 1024, min: 6, max: 4096),
+        );
+        expect(
+          await repository.memoryLimits(),
+          equals(const MemoryLimits(defaultMemory: 1024, min: 6, max: 4096)),
+        );
+      });
+
+      test('throws ContainersNetworkFailure when offline', () {
+        when(() => apiClient.memoryLimits())
+            .thenThrow(const NetworkException('offline'));
+        expect(
+          repository.memoryLimits,
+          throwsA(isA<ContainersNetworkFailure>()),
+        );
+      });
+    });
+
+    group('updateContainerMemory', () {
+      test('updates the memory and maps the container', () async {
+        when(() => apiClient.updateContainerMemory('abc123', 1073741824))
+            .thenAnswer((_) async => _dto());
+        expect(
+          await repository.updateContainerMemory('abc123', 1073741824),
+          equals(_container()),
+        );
+      });
+
+      test('throws InvalidContainerFailure with the message on 400', () {
+        when(() => apiClient.updateContainerMemory('abc123', 1)).thenThrow(
+          const ServerException(
+            statusCode: 400,
+            code: ApiErrorCodes.invalidMemory,
+            message: 'too small',
+          ),
+        );
+        expect(
+          () => repository.updateContainerMemory('abc123', 1),
+          throwsA(
+            isA<InvalidContainerFailure>().having(
+              (f) => f.message,
+              'message',
+              'too small',
+            ),
+          ),
+        );
+      });
+
+      test('throws ContainersUnknownFailure on 409', () {
+        when(() => apiClient.updateContainerMemory('abc123', 1))
+            .thenThrow(const ServerException(statusCode: 409));
+        expect(
+          () => repository.updateContainerMemory('abc123', 1),
+          throwsA(isA<ContainersUnknownFailure>()),
         );
       });
     });

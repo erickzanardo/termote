@@ -69,5 +69,20 @@
     "terminalLeaveDialogTitle": "¿Salir de la terminal?",
     "terminalLeaveDialogMessage": "Tu sesión de shell terminará y todo lo que se esté ejecutando en ella se detendrá. Los archivos del contenedor se conservan.",
     "terminalLeaveDialogStayButton": "Quedarse",
-    "terminalLeaveDialogLeaveButton": "Salir"
+    "terminalLeaveDialogLeaveButton": "Salir",
+    "containerMemory": "Memoria: {size}",
+    "containerMemoryUnlimited": "Sin límite de memoria",
+    "containerChangeMemoryTooltip": "Cambiar memoria",
+    "memoryFieldLabel": "Límite de memoria",
+    "memoryFieldHelper": "Un tamaño como 512m o 2g.",
+    "createContainerMemoryHelper": "Un tamaño como 512m o 2g. Déjalo en blanco para usar el valor predeterminado del servidor.",
+    "memoryFieldInvalid": "Introduce un tamaño como 512m o 2g.",
+    "memoryFieldTooSmall": "El mínimo es {size}.",
+    "memoryFieldTooLarge": "El máximo es {size}.",
+    "changeMemoryDialogTitle": "Límite de memoria de {name}",
+    "changeMemoryDialogMessage": "Un contenedor en ejecución recibe el nuevo límite al instante; uno detenido, al iniciarse. Sus archivos y procesos se conservan.",
+    "changeMemoryLowerWarning": "Esto reduce el límite. Si el contenedor usa más memoria, el sistema puede terminar algunos de sus procesos.",
+    "changeMemorySubmitButton": "Guardar",
+    "changeMemoryInProgressLabel": "Guardando el límite de memoria",
+    "changeMemoryInvalidError": "El servidor rechazó el límite de memoria."
 }

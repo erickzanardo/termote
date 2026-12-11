@@ -10,6 +10,7 @@ void main() {
     'image': 'ubuntu:24.04',
     'status': 'running',
     'createdAt': '2026-12-09T10:30:00Z',
+    'memory': 1073741824,
   };
 
   ContainerDto container({String id = 'abc123'}) => ContainerDto(
@@ -18,6 +19,7 @@ void main() {
     image: 'ubuntu:24.04',
     status: 'running',
     createdAt: createdAt,
+    memory: 1073741824,
   );
 
   group(ContainerDto, () {
@@ -31,7 +33,14 @@ void main() {
       expect(ContainerDto.fromJson(containerJson()), equals(container()));
     });
 
-    for (final key in ['id', 'name', 'image', 'status', 'createdAt']) {
+    for (final key in [
+      'id',
+      'name',
+      'image',
+      'status',
+      'createdAt',
+      'memory',
+    ]) {
       test('fromJson throws FormatException when $key is missing', () {
         final json = containerJson()..remove(key);
         expect(
@@ -40,6 +49,14 @@ void main() {
         );
       });
     }
+
+    test('fromJson throws FormatException when memory is not an int', () {
+      final json = containerJson()..['memory'] = '1g';
+      expect(
+        () => ContainerDto.fromJson(json),
+        throwsA(isA<FormatException>()),
+      );
+    });
 
     test('fromJson throws FormatException on an invalid date', () {
       final json = containerJson()..['createdAt'] = 'yesterday';
@@ -73,7 +90,7 @@ void main() {
         container().toString(),
         equals(
           'ContainerDto(id: abc123, name: dev, image: ubuntu:24.04, '
-          'status: running, createdAt: $createdAt)',
+          'status: running, createdAt: $createdAt, memory: 1073741824)',
         ),
       );
     });

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"iter"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -35,6 +36,9 @@ type fakeDocker struct {
 	// without sleep under Docker\'s init.
 	exitOnStart  bool
 	createErr    error
+	updateErr    error
+	updateWarn   []string
+	inspectErr   map[string]error
 	lastList     client.ContainerListOptions
 	lastCreate   client.ContainerCreateOptions
 	netCreateErr error
@@ -99,6 +103,9 @@ func (f *fakeDocker) ContainerInspect(_ context.Context, id string, _ client.Con
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("inspect " + id)
+	if err := f.inspectErr[id]; err != nil {
+		return client.ContainerInspectResult{}, err
+	}
 	if id == "ambiguous" {
 		return client.ContainerInspectResult{}, cerrdefs.ErrInvalidArgument.WithMessage("multiple IDs found with provided prefix")
 	}
@@ -123,6 +130,8 @@ func (f *fakeDocker) ContainerCreate(_ context.Context, opts client.ContainerCre
 	f.nextID++
 	id := strings.Repeat(string(rune('a'+f.nextID)), 12)
 	f.add(id, opts.Name, opts.Config.Image, opts.Config.Labels, container.StateCreated)
+	hc := *opts.HostConfig
+	f.containers[id].HostConfig = &hc
 	return client.ContainerCreateResult{ID: id}, nil
 }
 
@@ -182,6 +191,34 @@ func (f *fakeDocker) ContainerRemove(_ context.Context, id string, opts client.C
 	}
 	delete(f.containers, c.ID)
 	return client.ContainerRemoveResult{}, nil
+}
+
+func (f *fakeDocker) ContainerUpdate(_ context.Context, id string, opts client.ContainerUpdateOptions) (client.ContainerUpdateResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("update " + id)
+	if f.updateErr != nil {
+		return client.ContainerUpdateResult{}, f.updateErr
+	}
+	c := f.find(id)
+	if c == nil {
+		return client.ContainerUpdateResult{}, cerrdefs.ErrNotFound
+	}
+	if c.HostConfig == nil {
+		c.HostConfig = &container.HostConfig{}
+	}
+	r := opts.Resources
+	// Like the daemon: without a new swap limit, the memory limit may not
+	// exceed the current one.
+	swap := c.HostConfig.MemorySwap
+	if r.MemorySwap != 0 {
+		swap = r.MemorySwap
+	}
+	if swap > 0 && r.Memory > swap {
+		return client.ContainerUpdateResult{}, cerrdefs.ErrInvalidArgument.WithMessage("Memory limit should be smaller than already set memoryswap limit")
+	}
+	c.HostConfig.Memory, c.HostConfig.MemorySwap = r.Memory, swap
+	return client.ContainerUpdateResult{Warnings: f.updateWarn}, nil
 }
 
 func (f *fakeDocker) ImageInspect(_ context.Context, image string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
@@ -246,7 +283,7 @@ func (p *fakePull) Wait(context.Context) error { return p.err }
 var managed = map[string]string{ManagedLabel: "true"}
 
 func newService(f *fakeDocker) *Service {
-	return New(Options{Docker: f, DefaultImage: "ubuntu:24.04", Memory: 512 << 20, CPUs: 1.5})
+	return New(Options{Docker: f, DefaultImage: "ubuntu:24.04", Memory: 512 << 20, MemoryMax: 4 << 30, CPUs: 1.5})
 }
 
 func TestListOnlyManaged(t *testing.T) {
@@ -256,6 +293,7 @@ func TestListOnlyManaged(t *testing.T) {
 	f.add("ccc", "paused", "alpine", managed, container.StatePaused)
 	f.add("ddd", "foreign", "postgres", map[string]string{"other": "x"}, container.StateRunning)
 	f.add("eee", "spoof", "postgres", map[string]string{ManagedLabel: "false"}, container.StateRunning)
+	f.containers["aaa"].HostConfig = &container.HostConfig{Resources: container.Resources{Memory: 1 << 30}}
 
 	got, err := newService(f).List(t.Context())
 	if err != nil {
@@ -264,7 +302,7 @@ func TestListOnlyManaged(t *testing.T) {
 
 	created := time.Unix(1767323045, 0).UTC()
 	want := []Container{
-		{ID: "aaa", Name: "dev", Image: "ubuntu:24.04", Status: "running", Created: created},
+		{ID: "aaa", Name: "dev", Image: "ubuntu:24.04", Status: "running", Created: created, Memory: 1 << 30},
 		{ID: "bbb", Name: "old", Image: "alpine", Status: "stopped", Created: created},
 		{ID: "ccc", Name: "paused", Image: "alpine", Status: "paused", Created: created},
 	}
@@ -290,7 +328,7 @@ func TestCreate(t *testing.T) {
 	f := newFake()
 	svc := newService(f)
 
-	c, err := svc.Create(t.Context(), "dev-box", "")
+	c, err := svc.Create(t.Context(), "dev-box", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,13 +367,16 @@ func TestCreate(t *testing.T) {
 	if hc.NetworkMode != WorkloadsNetwork {
 		t.Fatalf("network = %q", hc.NetworkMode)
 	}
-	if hc.Memory != 512<<20 || hc.NanoCPUs != 1_500_000_000 {
-		t.Fatalf("resources = memory %d, nanoCPUs %d", hc.Memory, hc.NanoCPUs)
+	if hc.Memory != 512<<20 || hc.MemorySwap != 512<<20 || hc.NanoCPUs != 1_500_000_000 {
+		t.Fatalf("resources = memory %d, swap %d, nanoCPUs %d", hc.Memory, hc.MemorySwap, hc.NanoCPUs)
+	}
+	if c.Memory != 512<<20 {
+		t.Fatalf("memory = %d, want the default", c.Memory)
 	}
 
 	// A second create reuses the image and network.
 	f.calls = nil
-	if _, err := svc.Create(t.Context(), "other", "ubuntu:24.04"); err != nil {
+	if _, err := svc.Create(t.Context(), "other", "ubuntu:24.04", 0); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range f.calls {
@@ -347,24 +388,189 @@ func TestCreate(t *testing.T) {
 
 func TestCreateNoLimits(t *testing.T) {
 	f := newFake()
-	if _, err := New(Options{Docker: f, DefaultImage: "alpine"}).Create(t.Context(), "dev", ""); err != nil {
+	if _, err := New(Options{Docker: f, DefaultImage: "alpine"}).Create(t.Context(), "dev", "", 0); err != nil {
 		t.Fatal(err)
 	}
-	if r := f.lastCreate.HostConfig.Resources; r.Memory != 0 || r.NanoCPUs != 0 {
+	if r := f.lastCreate.HostConfig.Resources; r.Memory != 0 || r.MemorySwap != 0 || r.NanoCPUs != 0 {
 		t.Fatalf("resources = %+v, want none", r)
+	}
+}
+
+func TestCreateMemory(t *testing.T) {
+	f := newFake()
+	c, err := newService(f).Create(t.Context(), "dev", "", 2<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := f.lastCreate.HostConfig.Resources; r.Memory != 2<<30 || r.MemorySwap != 2<<30 {
+		t.Fatalf("resources = memory %d, swap %d", r.Memory, r.MemorySwap)
+	}
+	if c.Memory != 2<<30 {
+		t.Fatalf("memory = %d", c.Memory)
+	}
+
+	// Without a maximum, any value from the minimum up is accepted.
+	f = newFake()
+	if _, err := New(Options{Docker: f, DefaultImage: "alpine"}).Create(t.Context(), "dev", "", 64<<30); err != nil {
+		t.Fatal(err)
+	}
+	if f.lastCreate.HostConfig.Memory != 64<<30 {
+		t.Fatalf("memory = %d", f.lastCreate.HostConfig.Memory)
+	}
+}
+
+func TestCreateInvalidMemory(t *testing.T) {
+	for _, tc := range []struct {
+		memory int64
+		msg    string
+	}{
+		{-1, "minimum is 6 MiB"},
+		{MinMemory - 1, "minimum is 6 MiB"},
+		{4<<30 + 1, "maximum is 4096 MiB"},
+	} {
+		f := newFake()
+		_, err := newService(f).Create(t.Context(), "dev", "", tc.memory)
+		if !errors.Is(err, ErrInvalidMemory) || !strings.Contains(err.Error(), tc.msg) {
+			t.Errorf("Create(memory %d) error = %v, want ErrInvalidMemory with %q", tc.memory, err, tc.msg)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("Create(memory %d) called docker: %q", tc.memory, f.calls)
+		}
+	}
+	for _, memory := range []int64{MinMemory, 4 << 30} {
+		if _, err := newService(newFake()).Create(t.Context(), "dev", "", memory); err != nil {
+			t.Errorf("Create(memory %d) = %v", memory, err)
+		}
+	}
+}
+
+func TestMemoryLimits(t *testing.T) {
+	if got, want := newService(newFake()).MemoryLimits(), (MemoryLimits{Default: 512 << 20, Min: 6 << 20, Max: 4 << 30}); got != want {
+		t.Fatalf("MemoryLimits() = %+v, want %+v", got, want)
+	}
+	if got, want := New(Options{}).MemoryLimits(), (MemoryLimits{Min: 6 << 20}); got != want {
+		t.Fatalf("MemoryLimits() = %+v, want %+v", got, want)
+	}
+}
+
+func TestSetMemory(t *testing.T) {
+	for _, state := range []container.ContainerState{container.StateRunning, container.StateExited} {
+		f := newFake()
+		f.add("aaa", "dev", "alpine", managed, state)
+		// As Docker sets it when only the memory limit was given at create:
+		// swap is twice the memory.
+		f.containers["aaa"].HostConfig = &container.HostConfig{Resources: container.Resources{Memory: 512 << 20, MemorySwap: 1 << 30}}
+
+		// Above twice the original limit, the old swap limit.
+		c, err := newService(f).SetMemory(t.Context(), "dev", 2<<30)
+		if err != nil {
+			t.Fatalf("%s: %v", state, err)
+		}
+		if c.ID != "aaa" || c.Memory != 2<<30 || c.Status != status(state) {
+			t.Fatalf("%s: SetMemory() = %+v", state, c)
+		}
+		if hc := f.containers["aaa"].HostConfig; hc.Memory != 2<<30 || hc.MemorySwap != 2<<30 {
+			t.Fatalf("%s: memory %d, swap %d", state, hc.Memory, hc.MemorySwap)
+		}
+		if slices.ContainsFunc(f.calls, func(c string) bool {
+			return strings.HasPrefix(c, "start") || strings.HasPrefix(c, "stop") || strings.HasPrefix(c, "remove")
+		}) {
+			t.Fatalf("%s: calls = %q, want no restart", state, f.calls)
+		}
+
+		// Lowering is allowed.
+		if c, err := newService(f).SetMemory(t.Context(), "aaa", 256<<20); err != nil || c.Memory != 256<<20 {
+			t.Fatalf("%s: lower = %+v, %v", state, c, err)
+		}
+	}
+}
+
+func TestSetMemoryUnlimitedContainer(t *testing.T) {
+	f := newFake()
+	f.add("aaa", "dev", "alpine", managed, container.StateRunning)
+	c, err := newService(f).SetMemory(t.Context(), "aaa", 1<<30)
+	if err != nil || c.Memory != 1<<30 || f.containers["aaa"].HostConfig.MemorySwap != 1<<30 {
+		t.Fatalf("SetMemory() = %+v, %v", c, err)
+	}
+}
+
+func TestSetMemoryErrors(t *testing.T) {
+	f := newFake()
+	f.add("aaa", "dev", "alpine", managed, container.StateRunning)
+	f.add("foreign", "db", "postgres", nil, container.StateRunning)
+	svc := newService(f)
+
+	for _, memory := range []int64{0, MinMemory - 1, 4<<30 + 1} {
+		f.calls = nil
+		if _, err := svc.SetMemory(t.Context(), "aaa", memory); !errors.Is(err, ErrInvalidMemory) {
+			t.Errorf("SetMemory(%d) = %v, want ErrInvalidMemory", memory, err)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("SetMemory(%d) called docker: %q", memory, f.calls)
+		}
+	}
+
+	for _, id := range []string{"foreign", "db", "missing", "a/b", ""} {
+		f.calls = nil
+		if _, err := svc.SetMemory(t.Context(), id, 1<<30); !errors.Is(err, ErrNotFound) {
+			t.Errorf("SetMemory(%q) = %v, want ErrNotFound", id, err)
+		}
+		if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "update") }) {
+			t.Errorf("SetMemory(%q) updated: %q", id, f.calls)
+		}
+	}
+
+	f.updateErr = cerrdefs.ErrNotFound
+	if _, err := svc.SetMemory(t.Context(), "aaa", 1<<30); !errors.Is(err, ErrNotFound) {
+		t.Errorf("vanished: %v, want ErrNotFound", err)
+	}
+	f.updateErr = errors.New("daemon exploded")
+	if _, err := svc.SetMemory(t.Context(), "aaa", 1<<30); err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidMemory) {
+		t.Errorf("docker failure: %v", err)
+	}
+}
+
+func TestSetMemoryLogsWarnings(t *testing.T) {
+	f := newFake()
+	f.add("aaa", "dev", "alpine", managed, container.StateRunning)
+	f.updateWarn = []string{"no swap limit support"}
+	var buf strings.Builder
+	svc := New(Options{Docker: f, Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+	if _, err := svc.SetMemory(t.Context(), "aaa", 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "no swap limit support") {
+		t.Fatalf("log = %s, want the warning", buf.String())
+	}
+}
+
+func TestListSkipsVanished(t *testing.T) {
+	f := newFake()
+	f.add("aaa", "dev", "alpine", managed, container.StateRunning)
+	f.add("bbb", "gone", "alpine", managed, container.StateRunning)
+	f.inspectErr = map[string]error{"bbb": cerrdefs.ErrNotFound}
+
+	got, err := newService(f).List(t.Context())
+	if err != nil || len(got) != 1 || got[0].ID != "aaa" {
+		t.Fatalf("List() = %+v, %v", got, err)
+	}
+
+	f.inspectErr = map[string]error{"bbb": errors.New("boom")}
+	if _, err := newService(f).List(t.Context()); err == nil {
+		t.Fatal("List() succeeded despite inspect failure")
 	}
 }
 
 func TestCreateNetworkRace(t *testing.T) {
 	f := newFake()
 	f.netCreateErr = cerrdefs.ErrConflict
-	if _, err := newService(f).Create(t.Context(), "dev", ""); err != nil {
+	if _, err := newService(f).Create(t.Context(), "dev", "", 0); err != nil {
 		t.Fatalf("Create() = %v, want success when the network already exists", err)
 	}
 
 	f = newFake()
 	f.netCreateErr = errors.New("boom")
-	if _, err := newService(f).Create(t.Context(), "dev", ""); err == nil {
+	if _, err := newService(f).Create(t.Context(), "dev", "", 0); err == nil {
 		t.Fatal("Create() succeeded despite network failure")
 	}
 }
@@ -372,7 +578,7 @@ func TestCreateNetworkRace(t *testing.T) {
 func TestCreateValidation(t *testing.T) {
 	for _, name := range []string{"", "a", "-dev", ".dev", "has space", "slash/name", "../x", strings.Repeat("a", 64), "ünï"} {
 		f := newFake()
-		_, err := newService(f).Create(t.Context(), name, "")
+		_, err := newService(f).Create(t.Context(), name, "", 0)
 		if !errors.Is(err, ErrInvalidName) {
 			t.Errorf("Create(%q) error = %v, want ErrInvalidName", name, err)
 		}
@@ -387,7 +593,7 @@ func TestCreateValidation(t *testing.T) {
 	}
 
 	for _, image := range []string{"UPPER", "bad image", "foo::bar"} {
-		_, err := newService(newFake()).Create(t.Context(), "dev", image)
+		_, err := newService(newFake()).Create(t.Context(), "dev", image, 0)
 		if !errors.Is(err, ErrInvalidImage) {
 			t.Errorf("Create(image %q) error = %v, want ErrInvalidImage", image, err)
 		}
@@ -399,7 +605,7 @@ func TestCreateConflict(t *testing.T) {
 	f.images["ubuntu:24.04"] = true
 	f.add("aaa", "dev", "ubuntu:24.04", managed, container.StateRunning)
 
-	_, err := newService(f).Create(t.Context(), "dev", "")
+	_, err := newService(f).Create(t.Context(), "dev", "", 0)
 	if !errors.Is(err, ErrNameConflict) {
 		t.Fatalf("error = %v, want ErrNameConflict", err)
 	}
@@ -418,7 +624,7 @@ func TestCreatePullFailure(t *testing.T) {
 		f := newFake()
 		f.pullErr = tc.pullErr
 
-		_, err := newService(f).Create(t.Context(), "dev", "nope:latest")
+		_, err := newService(f).Create(t.Context(), "dev", "nope:latest", 0)
 		if !errors.Is(err, tc.want) {
 			t.Fatalf("%v: error = %v, want %v", tc.pullErr, err, tc.want)
 		}
@@ -439,7 +645,7 @@ func TestCreatePullRequestError(t *testing.T) {
 	f := newFake()
 	f.pullReqErr = cerrdefs.ErrNotFound
 
-	_, err := newService(f).Create(t.Context(), "dev", "nope:latest")
+	_, err := newService(f).Create(t.Context(), "dev", "nope:latest", 0)
 	if !errors.Is(err, ErrImageNotFound) {
 		t.Fatalf("error = %v, want ErrImageNotFound", err)
 	}
@@ -455,7 +661,7 @@ func TestCreatePullOutlivesRequest(t *testing.T) {
 		}
 	}
 
-	_, _ = newService(f).Create(ctx, "dev", "ubuntu:24.04")
+	_, _ = newService(f).Create(ctx, "dev", "ubuntu:24.04", 0)
 	if !f.images["ubuntu:24.04"] {
 		t.Fatal("image not pulled")
 	}
@@ -465,7 +671,7 @@ func TestCreateStartFailureCleansUp(t *testing.T) {
 	f := newFake()
 	f.startErr = errors.New("cannot start")
 
-	if _, err := newService(f).Create(t.Context(), "dev", ""); !errors.Is(err, ErrStart) {
+	if _, err := newService(f).Create(t.Context(), "dev", "", 0); !errors.Is(err, ErrStart) {
 		t.Fatalf("Create() error = %v, want ErrStart", err)
 	}
 	if len(f.containers) != 0 {
@@ -477,7 +683,7 @@ func TestCreateExitedRightAfterStart(t *testing.T) {
 	f := newFake()
 	f.exitOnStart = true
 
-	if _, err := newService(f).Create(t.Context(), "dev", ""); !errors.Is(err, ErrStart) {
+	if _, err := newService(f).Create(t.Context(), "dev", "", 0); !errors.Is(err, ErrStart) {
 		t.Fatalf("Create() error = %v, want ErrStart", err)
 	}
 	if len(f.containers) != 0 {
@@ -488,7 +694,7 @@ func TestCreateExitedRightAfterStart(t *testing.T) {
 func TestCreateOtherError(t *testing.T) {
 	f := newFake()
 	f.createErr = errors.New("daemon exploded")
-	_, err := newService(f).Create(t.Context(), "dev", "")
+	_, err := newService(f).Create(t.Context(), "dev", "", 0)
 	if err == nil || errors.Is(err, ErrNameConflict) {
 		t.Fatalf("error = %v", err)
 	}
@@ -497,7 +703,7 @@ func TestCreateOtherError(t *testing.T) {
 func TestLifecycle(t *testing.T) {
 	f := newFake()
 	svc := newService(f)
-	c, err := svc.Create(t.Context(), "dev", "")
+	c, err := svc.Create(t.Context(), "dev", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,6 +26,7 @@ void main() {
         () => containersRepository.createContainer(
           name: any(named: 'name'),
           image: any(named: 'image'),
+          memory: any(named: 'memory'),
         ),
       ).thenAnswer((_) async => created);
     });
@@ -79,6 +80,7 @@ void main() {
           () => containersRepository.createContainer(
             name: any(named: 'name'),
             image: any(named: 'image'),
+            memory: any(named: 'memory'),
           ),
         );
       },
@@ -123,12 +125,128 @@ void main() {
       },
     );
 
+    blocTest<CreateContainerCubit, CreateContainerState>(
+      'updates the memory',
+      build: buildCubit,
+      act: (cubit) => cubit.memoryChanged('2g'),
+      expect: () => const [CreateContainerState(memory: '2g')],
+    );
+
+    blocTest<CreateContainerCubit, CreateContainerState>(
+      'creates the container with the given memory',
+      build: buildCubit,
+      seed: () => const CreateContainerState(name: 'alpha', memory: '2 GB'),
+      act: (cubit) => cubit.submit(),
+      verify: (_) {
+        verify(
+          () => containersRepository.createContainer(
+            name: 'alpha',
+            memory: 2 * MemorySize.gb,
+          ),
+        ).called(1);
+      },
+    );
+
+    blocTest<CreateContainerCubit, CreateContainerState>(
+      'ignores a submission with an invalid memory',
+      build: buildCubit,
+      seed: () => const CreateContainerState(name: 'alpha', memory: 'lots'),
+      act: (cubit) => cubit.submit(),
+      expect: () => const <CreateContainerState>[],
+    );
+
+    group('loadMemoryLimits', () {
+      const limits = MemoryLimits(
+        defaultMemory: MemorySize.gb,
+        min: 6 * MemorySize.mb,
+        max: 4 * MemorySize.gb,
+      );
+
+      blocTest<CreateContainerCubit, CreateContainerState>(
+        'stores the limits and fills in the default',
+        setUp: () =>
+            when(() => containersRepository.memoryLimits())
+                .thenAnswer((_) async => limits),
+        build: buildCubit,
+        act: (cubit) => cubit.loadMemoryLimits(),
+        expect: () => const [
+          CreateContainerState(memory: '1 GB', memoryLimits: limits),
+        ],
+      );
+
+      blocTest<CreateContainerCubit, CreateContainerState>(
+        'keeps a value typed already',
+        setUp: () =>
+            when(() => containersRepository.memoryLimits())
+                .thenAnswer((_) async => limits),
+        build: buildCubit,
+        seed: () => const CreateContainerState(memory: '3g'),
+        act: (cubit) => cubit.loadMemoryLimits(),
+        expect: () => const [
+          CreateContainerState(memory: '3g', memoryLimits: limits),
+        ],
+      );
+
+      blocTest<CreateContainerCubit, CreateContainerState>(
+        'leaves the field blank without a default',
+        setUp: () => when(
+          () => containersRepository.memoryLimits(),
+        ).thenAnswer((_) async => const MemoryLimits(defaultMemory: 0, min: 1)),
+        build: buildCubit,
+        act: (cubit) => cubit.loadMemoryLimits(),
+        expect: () => const [
+          CreateContainerState(
+            memoryLimits: MemoryLimits(defaultMemory: 0, min: 1),
+          ),
+        ],
+      );
+
+      blocTest<CreateContainerCubit, CreateContainerState>(
+        'keeps the fallback limits when loading fails',
+        setUp: () =>
+            when(() => containersRepository.memoryLimits())
+                .thenThrow(const ContainersNetworkFailure('e')),
+        build: buildCubit,
+        act: (cubit) => cubit.loadMemoryLimits(),
+        expect: () => const <CreateContainerState>[],
+        errors: () => [isA<ContainersNetworkFailure>()],
+      );
+
+      test('emits nothing once closed', () async {
+        final completer = Completer<MemoryLimits>();
+        when(() => containersRepository.memoryLimits())
+            .thenAnswer((_) => completer.future);
+        final cubit = buildCubit();
+
+        final loading = cubit.loadMemoryLimits();
+        await cubit.close();
+        completer.complete(limits);
+
+        await expectLater(loading, completes);
+        expect(cubit.state, const CreateContainerState());
+      });
+
+      test('reports nothing once closed', () async {
+        final completer = Completer<MemoryLimits>();
+        when(() => containersRepository.memoryLimits())
+            .thenAnswer((_) => completer.future);
+        final cubit = buildCubit();
+
+        final loading = cubit.loadMemoryLimits();
+        await cubit.close();
+        completer.completeError(const ContainersNetworkFailure('e'));
+
+        await expectLater(loading, completes);
+      });
+    });
+
     test('emits nothing once closed while creating', () async {
       final completer = Completer<Container>();
       when(
         () => containersRepository.createContainer(
           name: any(named: 'name'),
           image: any(named: 'image'),
+          memory: any(named: 'memory'),
         ),
       ).thenAnswer((_) => completer.future);
       final cubit = buildCubit()..nameChanged('alpha');
@@ -147,6 +265,7 @@ void main() {
         () => containersRepository.createContainer(
           name: any(named: 'name'),
           image: any(named: 'image'),
+          memory: any(named: 'memory'),
         ),
       ).thenAnswer((_) => completer.future);
       final cubit = buildCubit()..nameChanged('alpha');
@@ -232,6 +351,23 @@ void main() {
           reason: name,
         );
       }
+    });
+
+    test('memoryError ignores a blank memory', () {
+      expect(const CreateContainerState().memoryError, isNull);
+      expect(const CreateContainerState(memory: '  ').memoryError, isNull);
+      expect(
+        const CreateContainerState(memory: '1k').memoryError,
+        MemoryInputError.tooSmall,
+      );
+      expect(
+        const CreateContainerState(name: 'ab', memory: '1k').canSubmit,
+        isFalse,
+      );
+      expect(
+        const CreateContainerState(name: 'ab', memory: '1g').canSubmit,
+        isTrue,
+      );
     });
 
     test('canSubmit requires a valid name and no pending submission', () {
