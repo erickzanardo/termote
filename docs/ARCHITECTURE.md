@@ -184,7 +184,7 @@ web/
     app/            # App widget, router (auth-driven redirects), theme
     login/          # LoginBloc + view
     home/           # ContainersBloc, CreateContainerCubit, list view, create dialog
-    terminal/       # TerminalBloc + view (xterm.dart)
+    terminal/       # TerminalBloc, tiling (TileLayoutCubit) + tiled view (xterm.dart)
   packages/
     termote_api_client/        # DATA: HTTP + WebSocket client, raw DTOs
     authentication_repository/ # REPOSITORY: login/logout/me, Stream<AuthStatus>
@@ -209,6 +209,45 @@ Use [`xterm`](https://pub.dev/packages/xterm) (xterm.dart), which supports Flutt
 web. If it falls short on web (IME/keyboard handling, performance), fall back to
 xterm.js embedded through `HtmlElementView`, kept behind the same widget API.
 This is the main UX risk and should be spiked at the start of M3.
+
+### Terminal tiling
+
+The terminal page can be split into tiles. Each tile is its own shell: it has
+its own `TerminalBloc`, and so its own `TerminalSession` and WebSocket, and its
+own `TerminalScreen`, which reports its own size to its shell.
+
+- **Layout model** (`lib/terminal/tiling/`): `TileLayout` is an immutable tree
+  of `TileSplit(axis, children)` and `TileLeaf(id)`. `TileLayoutCubit` holds
+  it with the focused tile id, and handles `split`, `closeTile`, `focus`,
+  `focusDirection` and `reset`. Splits are equal, with no draggable dividers.
+- **Rendering**: `TerminalPageView` draws `layout.rects()` as a flat `Stack` of
+  `Positioned` tiles keyed by tile id, with thin dividers on shared edges. A
+  tile never changes parent when the layout changes, so its shell and
+  scrollback survive splits and closes. The page owns each tile's
+  `TerminalBloc` and `FocusNode`, opening a shell for each new tile and
+  closing the shell of each removed one, and keeps the keyboard focus on the
+  cubit's focused tile.
+- **Closing**: when a tile's shell exits, the tile closes and the focus moves
+  to a neighbour. Once the last one closes, a "The session ended." banner
+  offers Reconnect, which starts over with a single tile. A tile whose shell
+  failed to open, or whose connection dropped, stays open with a Retry banner.
+  The app bar's Reconnect applies to the focused tile.
+- **Minimum size**: a split that would leave a tile smaller than 20 columns ×
+  5 rows is refused with a snackbar.
+- **Shortcuts** (`tileShortcuts`): Cmd+Shift on macOS, Alt+Shift elsewhere,
+  with V (side by side), S (stacked) and H/J/K/L (focus left/down/up/right).
+  S rather than H for a stacked split, because with Shift held `h` and `H`
+  are the same keypress. They are passed to xterm.dart's `TerminalView`
+  shortcuts, which run before its input handler, so these keys never reach
+  the shell. Copy and paste keep their keys.
+
+**Browser limitation.** Flutter web calls `preventDefault()` on the key events
+the app handles, which stops most browser actions on these keys. Browsers can
+still keep some shortcuts to themselves, before the page sees them, for
+example Chrome/Safari on macOS for Cmd+Shift+H (Home), Chrome on macOS for
+Cmd+Shift+J (Downloads), Safari for Cmd+Shift+L (sidebar) and Cmd+Shift+S
+(Save As), and Firefox for Ctrl/Cmd+Shift+S (screenshot). If a browser takes
+one of them, installing Termote as a PWA usually avoids it.
 
 ### Local development
 

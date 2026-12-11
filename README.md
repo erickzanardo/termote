@@ -9,6 +9,18 @@ and start it with one `docker compose up`.
   open them.
 - Open a container in a full terminal (bash, or `sh` if bash is missing) that
   runs in the browser.
+- Split the terminal into tiles, side by side or stacked. Each tile is its own
+  shell, and a tile closes when its shell exits.
+
+  | Action | macOS | Linux / Windows |
+  |---|---|---|
+  | Split side by side (new tile to the right) | Cmd+Shift+V | Alt+Shift+V |
+  | Split stacked (new tile below) | Cmd+Shift+S | Alt+Shift+S |
+  | Focus left / down / up / right | Cmd+Shift+H / J / K / L | Alt+Shift+H / J / K / L |
+
+  Clicking a tile focuses it too, and the terminal menu lists the shortcuts.
+  Some browsers keep a few of these keys for themselves; see
+  [Terminal tiling](docs/ARCHITECTURE.md#terminal-tiling).
 
 > **Security warning.** Termote mounts the host's Docker socket, which gives
 > it root on the host. Anyone who can log in to Termote controls the server.

@@ -160,6 +160,52 @@ void main() {
     });
   });
 
+  testWidgets('handles its shortcuts before the shell sees the key', (
+    tester,
+  ) async {
+    final inputs = <String>[];
+    var invoked = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Actions(
+            actions: {
+              ActivateIntent: CallbackAction<ActivateIntent>(
+                onInvoke: (_) => invoked++,
+              ),
+            },
+            child: TerminalScreen(
+              output: const Stream.empty(),
+              onInput: inputs.add,
+              onResize: (_, _) {},
+              shortcuts: const {
+                SingleActivator(LogicalKeyboardKey.keyX, alt: true):
+                    ActivateIntent(),
+              },
+              autofocus: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+
+    expect(invoked, 1);
+    expect(inputs, isEmpty);
+  });
+
+  testWidgets('terminalCellSize measures a character cell', (tester) async {
+    final size = terminalCellSize(TextScaler.noScaling);
+    final scaled = terminalCellSize(const TextScaler.linear(2));
+
+    expect(size.width, greaterThan(0));
+    expect(size.height, greaterThan(0));
+    expect(scaled.width, closeTo(size.width * 2, 0.01));
+  });
+
   test('terminalPlatform maps every platform', () {
     expect(
       {for (final p in TargetPlatform.values) p: terminalPlatform(p)},

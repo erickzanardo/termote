@@ -10,7 +10,10 @@ import 'package:termote/home/home.dart';
 import 'package:termote/l10n/l10n.dart';
 import 'package:termote/terminal/bloc/terminal_bloc.dart';
 import 'package:termote/terminal/cubit/terminal_settings_cubit.dart';
+import 'package:termote/terminal/tiling/tiling.dart';
 import 'package:termote/terminal/widgets/terminal_screen.dart';
+import 'package:termote/terminal/widgets/terminal_tile.dart';
+import 'package:termote/terminal/widgets/tile_shortcuts.dart';
 
 class TerminalPage extends StatelessWidget {
   const new({required this.containerId, this.containerName, super.key});
@@ -38,12 +41,7 @@ class TerminalPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiBlocProvider(
       providers: [
-        BlocProvider(
-          create: (context) => TerminalBloc(
-            terminalRepository: context.read<TerminalRepository>(),
-            containerId: containerId,
-          )..add(const TerminalConnectRequested()),
-        ),
+        BlocProvider(create: (_) => TileLayoutCubit()),
         BlocProvider(
           create: (context) {
             final cubit = TerminalSettingsCubit(
@@ -54,13 +52,28 @@ class TerminalPage extends StatelessWidget {
           },
         ),
       ],
-      child: TerminalPageView(title: containerName ?? containerId),
+      child: TerminalPageView(
+        containerId: containerId,
+        title: containerName ?? containerId,
+      ),
     );
   }
 }
 
+/// The smallest tile a split may leave, in columns and rows.
+const minTileColumns = 20;
+const minTileRows = 5;
+
+/// The terminals of the [TileLayoutCubit] layout, each with its own shell.
+///
+/// The page owns each tile's [TerminalBloc] and keyboard focus, so the app
+/// bar can act on the focused tile, and keeps the keyboard focus on the
+/// tile the cubit says is focused.
 class TerminalPageView extends StatefulWidget {
-  const new({required this.title, super.key});
+  const new({required this.containerId, required this.title, super.key});
+
+  /// The container the shells run in.
+  final String containerId;
 
   /// The container name shown in the app bar.
   final String title;
@@ -69,35 +82,103 @@ class TerminalPageView extends StatefulWidget {
   State<TerminalPageView> createState() => _TerminalPageViewState();
 }
 
+/// What a tile owns for its whole life.
+class _Tile {
+  new({required this.bloc, required this.focusNode});
+
+  final TerminalBloc bloc;
+  final FocusNode focusNode;
+
+  void dispose() {
+    unawaited(bloc.close());
+    focusNode.dispose();
+  }
+}
+
 class _TerminalPageViewState extends State<TerminalPageView> {
-  final _focusNode = FocusNode(debugLabel: 'terminal');
+  final _tiles = <int, _Tile>{};
+  late TileLayoutState _layout;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTiles(context.read<TileLayoutCubit>().state);
+  }
+
+  /// Opens a shell for each new tile and closes those of the removed ones,
+  /// then gives the keyboard focus to the focused tile.
+  void _syncTiles(TileLayoutState layout) {
+    _layout = layout;
+    final ids = layout.layout?.rects().keys.toSet() ?? const <int>{};
+    final removed = [
+      for (final MapEntry(:key, :value) in _tiles.entries)
+        if (!ids.contains(key)) value,
+    ];
+    _tiles.removeWhere((id, _) => !ids.contains(id));
+    for (final tile in removed) {
+      unawaited(tile.bloc.close());
+      // Its terminal still holds the focus node until the next frame.
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => tile.focusNode.dispose(),
+      );
+    }
+    for (final id in ids) {
+      _tiles.putIfAbsent(
+        id,
+        () => _Tile(
+          bloc: TerminalBloc(
+            terminalRepository: context.read<TerminalRepository>(),
+            containerId: widget.containerId,
+          )..add(const TerminalConnectRequested()),
+          focusNode: FocusNode(debugLabel: 'terminal $id'),
+        ),
+      );
+    }
+    _focusTerminal();
+  }
+
+  /// Gives the keyboard focus to the focused tile, once it is on screen.
+  void _focusTerminal() => _tiles[_layout.focusedId]?.focusNode.requestFocus();
+
+  /// Splits the focused tile along [axis], unless that leaves a tile smaller
+  /// than [minTileColumns] × [minTileRows] in an area of [size].
+  void _split(TileAxis axis, Size size) {
+    final TileLayoutState(:layout, :focusedId) = _layout;
+    if (layout == null || focusedId == null) return;
+    final cell = terminalCellSize(MediaQuery.textScalerOf(context));
+    // Any id not in the layout will do to try the split.
+    final rects = layout.split(focusedId, axis, newId: -1).rects().values;
+    final fits = rects.every(
+      (rect) =>
+          rect.width * size.width >= minTileColumns * cell.width &&
+          rect.height * size.height >= minTileRows * cell.height,
+    );
+    if (fits) {
+      context.read<TileLayoutCubit>().split(axis);
+      return;
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(context.l10n.terminalSplitTooSmallMessage)),
+      );
+  }
 
   @override
   void dispose() {
-    _focusNode.dispose();
+    for (final tile in _tiles.values) {
+      tile.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final bloc = context.read<TerminalBloc>();
-    final status = context.select<TerminalBloc, TerminalStatus>(
-      (bloc) => bloc.state.status,
-    );
-    final output = context.select<TerminalBloc, Stream<String>?>(
-      (bloc) => bloc.state.output,
-    );
-    final optionAsMeta = context.select<TerminalSettingsCubit, bool>(
-      (cubit) => cubit.state.optionAsMeta,
-    );
+    final focusedBloc = _tiles[_layout.focusedId]?.bloc;
 
-    return BlocListener<TerminalBloc, TerminalState>(
-      listenWhen: (previous, current) =>
-          previous.status != current.status &&
-          current.status == TerminalStatus.connected,
-      // A reconnect leaves the focus on the button that started it.
-      listener: (context, state) => _focusNode.requestFocus(),
+    return BlocListener<TileLayoutCubit, TileLayoutState>(
+      listener: (context, state) => setState(() => _syncTiles(state)),
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
@@ -108,80 +189,139 @@ class _TerminalPageViewState extends State<TerminalPageView> {
           ),
           title: Text(l10n.terminalPageTitle(widget.title)),
           actions: [
-            IconButton(
-              key: const Key('terminalPageView_reconnect_iconButton'),
-              tooltip: l10n.terminalReconnectTooltip,
-              icon: const Icon(Icons.refresh),
-              onPressed: status == TerminalStatus.connecting
-                  ? null
-                  : () => bloc.add(const TerminalConnectRequested()),
-            ),
-            // Alt is always Meta elsewhere; only Option has a choice.
-            if (defaultTargetPlatform == TargetPlatform.macOS)
-              TerminalMenuButton(onClosed: _focusNode.requestFocus),
+            if (focusedBloc == null)
+              IconButton(
+                key: const Key('terminalPageView_reconnect_iconButton'),
+                tooltip: l10n.terminalReconnectTooltip,
+                icon: const Icon(Icons.refresh),
+                onPressed: context.read<TileLayoutCubit>().reset,
+              )
+            else
+              BlocBuilder<TerminalBloc, TerminalState>(
+                bloc: focusedBloc,
+                buildWhen: (previous, current) =>
+                    previous.status != current.status,
+                builder: (context, state) => IconButton(
+                  key: const Key('terminalPageView_reconnect_iconButton'),
+                  tooltip: l10n.terminalReconnectTooltip,
+                  icon: const Icon(Icons.refresh),
+                  onPressed: state.status == TerminalStatus.connecting
+                      ? null
+                      : () => focusedBloc.add(const TerminalConnectRequested()),
+                ),
+              ),
+            TerminalMenuButton(onClosed: _focusTerminal),
           ],
-          bottom: status == TerminalStatus.connecting
-              ? PreferredSize(
-                  preferredSize: const Size.fromHeight(4),
-                  child: LinearProgressIndicator(
-                    semanticsLabel: l10n.terminalConnectingLabel,
-                  ),
-                )
-              : null,
         ),
-        body: Column(
-          children: [
-            const TerminalStatusBanner(),
-            Expanded(
-              child: TerminalScreen(
-                // A new shell replaces the stream, dropping what is left of
-                // the old one.
-                output: output ?? const Stream.empty(),
-                onInput: (data) => bloc.add(TerminalInputSent(data)),
-                onResize: (cols, rows) =>
-                    bloc.add(TerminalResized(cols: cols, rows: rows)),
-                optionAsMeta: optionAsMeta,
-                focusNode: _focusNode,
-                autofocus: true,
+        body: switch (_layout) {
+          TileLayoutState(:final layout?, :final focusedId) => LayoutBuilder(
+            builder: (context, constraints) => Actions(
+              actions: {
+                SplitTileIntent: CallbackAction<SplitTileIntent>(
+                  onInvoke: (intent) =>
+                      _split(intent.axis, constraints.biggest),
+                ),
+                FocusTileIntent: CallbackAction<FocusTileIntent>(
+                  onInvoke: (intent) => context
+                      .read<TileLayoutCubit>()
+                      .focusDirection(intent.direction),
+                ),
+              },
+              child: _TileStack(
+                rects: layout.rects(),
+                size: constraints.biggest,
+                tiles: {
+                  for (final MapEntry(key: id, value: tile) in _tiles.entries)
+                    id: BlocProvider.value(
+                      value: tile.bloc,
+                      child: TerminalTile(
+                        id: id,
+                        focusNode: tile.focusNode,
+                        focused: id == focusedId,
+                        showFocus: _tiles.length > 1,
+                      ),
+                    ),
+                },
               ),
             ),
-          ],
-        ),
+          ),
+          _ => const Align(
+            alignment: Alignment.topCenter,
+            child: TerminalSessionEndedBanner(),
+          ),
+        },
       ),
     );
   }
 }
 
-/// Tells the user why there is no shell, with a way to open a new one.
-class TerminalStatusBanner extends StatelessWidget {
+/// Draws the tiles at their [rects] in an area of [size], with a thin
+/// divider on the edges they share.
+///
+/// The tiles are a flat [Stack] keyed by tile id: a tile never changes parent
+/// when the layout changes, so its terminal and scrollback survive splits
+/// and closes.
+class _TileStack extends StatelessWidget {
+  const new({required this.rects, required this.size, required this.tiles});
+
+  final Map<int, TileRect> rects;
+  final Size size;
+
+  /// The widget of each tile, by id.
+  final Map<int, Widget> tiles;
+
+  @override
+  Widget build(BuildContext context) {
+    final divider = Theme.of(context).colorScheme.outlineVariant;
+    return Stack(
+      children: [
+        for (final MapEntry(key: id, value: rect) in rects.entries)
+          if (tiles[id] case final tile?)
+            Positioned(
+              key: ValueKey(id),
+              left: rect.left * size.width,
+              top: rect.top * size.height,
+              width: rect.width * size.width,
+              height: rect.height * size.height,
+              child: tile,
+            ),
+        // Every shared edge is the left or top edge of a tile.
+        for (final rect in rects.values) ...[
+          if (rect.left > 0)
+            Positioned(
+              left: rect.left * size.width - 0.5,
+              top: rect.top * size.height,
+              width: 1,
+              height: rect.height * size.height,
+              child: ColoredBox(color: divider),
+            ),
+          if (rect.top > 0)
+            Positioned(
+              left: rect.left * size.width,
+              top: rect.top * size.height - 0.5,
+              width: rect.width * size.width,
+              height: 1,
+              child: ColoredBox(color: divider),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Shown once the last tile's shell has ended, with a way to start over.
+class TerminalSessionEndedBanner extends StatelessWidget {
   const new({super.key});
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final state = context.watch<TerminalBloc>().state;
-    final message = switch (state) {
-      TerminalState(status: TerminalStatus.error) =>
-        l10n.terminalConnectionErrorMessage,
-      TerminalState(
-        status: TerminalStatus.disconnected,
-        closeReason: TerminalCloseReason.connectionLost,
-      ) =>
-        l10n.terminalConnectionLostMessage,
-      TerminalState(status: TerminalStatus.disconnected) =>
-        l10n.terminalSessionEndedMessage,
-      _ => null,
-    };
-    if (message == null) return const SizedBox.shrink();
-
     return MaterialBanner(
-      content: Text(message),
+      content: Text(l10n.terminalSessionEndedMessage),
       actions: [
         TextButton(
-          key: const Key('terminalStatusBanner_reconnect_button'),
-          onPressed: () => context.read<TerminalBloc>().add(
-            const TerminalConnectRequested(),
-          ),
+          key: const Key('terminalSessionEndedBanner_reconnect_button'),
+          onPressed: context.read<TileLayoutCubit>().reset,
           child: Text(l10n.terminalReconnectButton),
         ),
       ],
@@ -189,11 +329,14 @@ class TerminalStatusBanner extends StatelessWidget {
   }
 }
 
-/// Overflow menu with the terminal settings.
+enum _TerminalMenuItem { optionAsMeta, keyboardShortcuts }
+
+/// Overflow menu with the terminal settings and keyboard shortcuts.
 class TerminalMenuButton extends StatelessWidget {
   const new({this.onClosed, super.key});
 
-  /// Called once the menu closes, whether an item was picked or not.
+  /// Called once the menu closes, whether an item was picked or not, and
+  /// once a dialog it opened closes.
   final VoidCallback? onClosed;
 
   @override
@@ -201,20 +344,98 @@ class TerminalMenuButton extends StatelessWidget {
     final l10n = context.l10n;
     final cubit = context.watch<TerminalSettingsCubit>();
     final optionAsMeta = cubit.state.optionAsMeta;
-    return PopupMenuButton<bool>(
+    return PopupMenuButton<_TerminalMenuItem>(
       key: const Key('terminalMenuButton_popupMenuButton'),
       tooltip: l10n.terminalMenuTooltip,
-      onSelected: (enabled) {
-        unawaited(cubit.setOptionAsMeta(enabled: enabled));
+      onSelected: (item) async {
+        switch (item) {
+          case _TerminalMenuItem.optionAsMeta:
+            unawaited(cubit.setOptionAsMeta(enabled: !optionAsMeta));
+          case _TerminalMenuItem.keyboardShortcuts:
+            await showDialog<void>(
+              context: context,
+              builder: (_) => const KeyboardShortcutsDialog(),
+            );
+        }
         onClosed?.call();
       },
       onCanceled: onClosed,
       itemBuilder: (context) => [
-        CheckedPopupMenuItem(
-          key: const Key('terminalMenuButton_optionAsMeta_menuItem'),
-          value: !optionAsMeta,
-          checked: optionAsMeta,
-          child: Text(l10n.terminalOptionAsMetaLabel),
+        // Alt is always Meta elsewhere; only Option has a choice.
+        if (defaultTargetPlatform == TargetPlatform.macOS)
+          CheckedPopupMenuItem(
+            key: const Key('terminalMenuButton_optionAsMeta_menuItem'),
+            value: _TerminalMenuItem.optionAsMeta,
+            checked: optionAsMeta,
+            child: Text(l10n.terminalOptionAsMetaLabel),
+          ),
+        PopupMenuItem(
+          key: const Key('terminalMenuButton_keyboardShortcuts_menuItem'),
+          value: _TerminalMenuItem.keyboardShortcuts,
+          child: Text(l10n.terminalKeyboardShortcutsLabel),
+        ),
+      ],
+    );
+  }
+}
+
+/// Lists the tiling shortcuts of this platform.
+class KeyboardShortcutsDialog extends StatelessWidget {
+  const new({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    String label(TileIntent intent) => switch (intent) {
+      SplitTileIntent(axis: TileAxis.row) => l10n.terminalSplitRowShortcutLabel,
+      SplitTileIntent(axis: TileAxis.column) =>
+        l10n.terminalSplitColumnShortcutLabel,
+      FocusTileIntent(direction: TileDirection.left) =>
+        l10n.terminalFocusLeftShortcutLabel,
+      FocusTileIntent(direction: TileDirection.down) =>
+        l10n.terminalFocusDownShortcutLabel,
+      FocusTileIntent(direction: TileDirection.up) =>
+        l10n.terminalFocusUpShortcutLabel,
+      FocusTileIntent(direction: TileDirection.right) =>
+        l10n.terminalFocusRightShortcutLabel,
+    };
+
+    return AlertDialog(
+      title: Text(l10n.terminalKeyboardShortcutsLabel),
+      content: Table(
+        columnWidths: const {
+          0: IntrinsicColumnWidth(),
+          1: IntrinsicColumnWidth(),
+        },
+        children: [
+          for (final MapEntry(key: activator, value: intent) in tileShortcuts(
+            defaultTargetPlatform,
+          ).entries)
+            TableRow(
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 24, bottom: 8),
+                  child: Text(label(intent)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    describeShortcut(activator),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontFamily: terminalFontFamily,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const Key('keyboardShortcutsDialog_close_button'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(MaterialLocalizations.of(context).closeButtonLabel),
         ),
       ],
     );

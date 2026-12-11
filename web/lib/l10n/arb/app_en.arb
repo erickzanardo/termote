@@ -247,5 +247,41 @@
     "terminalOptionAsMetaLabel": "Use Option as Meta",
     "@terminalOptionAsMetaLabel": {
         "description": "Menu item that makes the macOS Option key act as Meta"
+    },
+    "terminalRetryButton": "Retry",
+    "@terminalRetryButton": {
+        "description": "Button of a terminal tile that opens its shell again after a failure"
+    },
+    "terminalSplitTooSmallMessage": "There is no room to split this terminal.",
+    "@terminalSplitTooSmallMessage": {
+        "description": "Shown when a split would leave a terminal tile too small"
+    },
+    "terminalKeyboardShortcutsLabel": "Keyboard shortcuts",
+    "@terminalKeyboardShortcutsLabel": {
+        "description": "Menu item and title of the dialog listing the terminal keyboard shortcuts"
+    },
+    "terminalSplitRowShortcutLabel": "Split side by side",
+    "@terminalSplitRowShortcutLabel": {
+        "description": "Shortcut that adds a terminal tile to the right of the focused one"
+    },
+    "terminalSplitColumnShortcutLabel": "Split stacked",
+    "@terminalSplitColumnShortcutLabel": {
+        "description": "Shortcut that adds a terminal tile below the focused one"
+    },
+    "terminalFocusLeftShortcutLabel": "Focus the terminal on the left",
+    "@terminalFocusLeftShortcutLabel": {
+        "description": "Shortcut that focuses the terminal tile on the left"
+    },
+    "terminalFocusDownShortcutLabel": "Focus the terminal below",
+    "@terminalFocusDownShortcutLabel": {
+        "description": "Shortcut that focuses the terminal tile below"
+    },
+    "terminalFocusUpShortcutLabel": "Focus the terminal above",
+    "@terminalFocusUpShortcutLabel": {
+        "description": "Shortcut that focuses the terminal tile above"
+    },
+    "terminalFocusRightShortcutLabel": "Focus the terminal on the right",
+    "@terminalFocusRightShortcutLabel": {
+        "description": "Shortcut that focuses the terminal tile on the right"
     }
 }

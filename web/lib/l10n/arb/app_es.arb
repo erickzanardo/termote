@@ -56,5 +56,14 @@
     "terminalConnectionLostMessage": "Se perdió la conexión con el contenedor.",
     "terminalConnectionErrorMessage": "No se pudo abrir una terminal. Comprueba que el contenedor esté en ejecución.",
     "terminalMenuTooltip": "Ajustes de la terminal",
-    "terminalOptionAsMetaLabel": "Usar Opción como Meta"
+    "terminalOptionAsMetaLabel": "Usar Opción como Meta",
+    "terminalRetryButton": "Reintentar",
+    "terminalSplitTooSmallMessage": "No hay espacio para dividir esta terminal.",
+    "terminalKeyboardShortcutsLabel": "Atajos de teclado",
+    "terminalSplitRowShortcutLabel": "Dividir lado a lado",
+    "terminalSplitColumnShortcutLabel": "Dividir apilado",
+    "terminalFocusLeftShortcutLabel": "Enfocar la terminal de la izquierda",
+    "terminalFocusDownShortcutLabel": "Enfocar la terminal de abajo",
+    "terminalFocusUpShortcutLabel": "Enfocar la terminal de arriba",
+    "terminalFocusRightShortcutLabel": "Enfocar la terminal de la derecha"
 }

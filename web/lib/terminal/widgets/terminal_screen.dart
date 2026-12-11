@@ -20,6 +20,7 @@ class TerminalScreen extends StatefulWidget {
     required this.onInput,
     required this.onResize,
     this.optionAsMeta = false,
+    this.shortcuts = const {},
     this.focusNode,
     this.autofocus = false,
     super.key,
@@ -37,6 +38,11 @@ class TerminalScreen extends StatefulWidget {
 
   /// Whether Option acts as Meta on macOS; see [termoteInputHandler].
   final bool optionAsMeta;
+
+  /// Shortcuts handled before the key reaches the shell, on top of copy and
+  /// paste (see [terminalShortcuts]). Their intents are looked up in the
+  /// enclosing [Actions].
+  final Map<ShortcutActivator, Intent> shortcuts;
 
   final FocusNode? focusNode;
 
@@ -97,10 +103,29 @@ class _TerminalScreenState extends State<TerminalScreen> {
       _terminal,
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
-      textStyle: const xterm.TerminalStyle(fontFamily: terminalFontFamily),
-      shortcuts: terminalShortcuts(defaultTargetPlatform),
+      textStyle: _textStyle,
+      shortcuts: {
+        ...terminalShortcuts(defaultTargetPlatform),
+        ...widget.shortcuts,
+      },
     );
   }
+}
+
+const _textStyle = xterm.TerminalStyle(fontFamily: terminalFontFamily);
+
+/// The size of a character cell of the terminal, measured like xterm.dart
+/// does.
+Size terminalCellSize(TextScaler textScaler) {
+  const sample = 'mmmmmmmmmm';
+  final painter = TextPainter(
+    text: TextSpan(text: sample, style: _textStyle.toTextStyle()),
+    textDirection: TextDirection.ltr,
+    textScaler: textScaler,
+  )..layout();
+  final size = Size(painter.width / sample.length, painter.height);
+  painter.dispose();
+  return size;
 }
 
 /// DECRST/DECSET sequences restoring the default terminal modes.
