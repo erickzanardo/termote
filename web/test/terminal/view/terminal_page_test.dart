@@ -53,12 +53,16 @@ void main() {
     late TerminalRepository terminalRepository;
     late SharedPreferencesAsync preferences;
     late MockGoRouter goRouter;
+    late MockBeforeUnloadPrompt beforeUnloadPrompt;
+    late TerminalLeaveGuard leaveGuard;
     late List<_FakeSession> sessions;
 
     setUp(() {
       terminalRepository = MockTerminalRepository();
       preferences = MockSharedPreferencesAsync();
       goRouter = MockGoRouter();
+      beforeUnloadPrompt = MockBeforeUnloadPrompt();
+      leaveGuard = TerminalLeaveGuard(beforeUnloadPrompt: beforeUnloadPrompt);
       sessions = [];
       when(
         () => terminalRepository.openSession(
@@ -77,7 +81,11 @@ void main() {
 
     Future<void> pumpPage(WidgetTester tester, {String? name = 'alpha'}) async {
       await tester.pumpApp(
-        TerminalPage(containerId: 'abc123', containerName: name),
+        TerminalPage(
+          containerId: 'abc123',
+          containerName: name,
+          leaveGuard: leaveGuard,
+        ),
         terminalRepository: terminalRepository,
         preferences: preferences,
         goRouter: goRouter,
@@ -153,14 +161,136 @@ void main() {
       );
     });
 
-    testWidgets('goes back home', (tester) async {
-      await pumpPage(tester);
+    group('back arrow', () {
+      Finder backButton() =>
+          find.byKey(const Key('terminalPageView_back_iconButton'));
 
-      await tester.tap(
-        find.byKey(const Key('terminalPageView_back_iconButton')),
-      );
+      testWidgets('goes back home once the user leaves', (tester) async {
+        await pumpPage(tester);
 
-      verify(() => goRouter.go('/')).called(1);
+        await tester.tap(backButton());
+        await tester.pumpAndSettle();
+        expect(find.byType(LeaveTerminalDialog), findsOneWidget);
+        verifyNever(() => goRouter.go(any()));
+
+        await tester.tap(
+          find.byKey(const Key('leaveTerminalDialog_leave_button')),
+        );
+        await tester.pumpAndSettle();
+
+        verify(() => goRouter.go('/')).called(1);
+        // The route's onExit does not ask again.
+        expect(
+          leaveGuard.confirmLeave(tester.element(backButton())),
+          isA<SynchronousFuture<bool>>(),
+        );
+      });
+
+      testWidgets('keeps the shell when the user stays', (tester) async {
+        await pumpPage(tester);
+
+        await tester.tap(backButton());
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('leaveTerminalDialog_stay_button')),
+        );
+        await tester.pumpAndSettle();
+
+        verifyNever(() => goRouter.go(any()));
+        verifyNever(sessions.single.session.close);
+        expect(tiles(tester), hasLength(1));
+        expect(leaveGuard.hasConnectedShell, isTrue);
+      });
+
+      testWidgets('goes back home without asking once the shell exited', (
+        tester,
+      ) async {
+        await pumpPage(tester);
+        sessions[0].exit();
+        await tester.pump();
+        await tester.pump();
+
+        await tester.tap(backButton());
+        await tester.pumpAndSettle();
+
+        expect(find.byType(LeaveTerminalDialog), findsNothing);
+        verify(() => goRouter.go('/')).called(1);
+      });
+
+      testWidgets('goes back home without asking while connecting', (
+        tester,
+      ) async {
+        when(
+          () => terminalRepository.openSession(
+            any(),
+            cols: any(named: 'cols'),
+            rows: any(named: 'rows'),
+          ),
+        ).thenAnswer((_) => Completer<TerminalSession>().future);
+        await pumpPage(tester);
+
+        await tester.tap(backButton());
+        await tester.pump();
+
+        expect(find.byType(LeaveTerminalDialog), findsNothing);
+        verify(() => goRouter.go('/')).called(1);
+      });
+    });
+
+    group('leave guard', () {
+      testWidgets('reports a connected shell', (tester) async {
+        await pumpPage(tester);
+
+        expect(leaveGuard.hasConnectedShell, isTrue);
+        verify(beforeUnloadPrompt.enable).called(1);
+      });
+
+      testWidgets('reports no shell once the last one exits', (tester) async {
+        await pumpPage(tester);
+        sessions[0].exit();
+        await tester.pump();
+        await tester.pump();
+
+        expect(leaveGuard.hasConnectedShell, isFalse);
+        verify(beforeUnloadPrompt.disable).called(greaterThan(0));
+      });
+
+      testWidgets('keeps reporting a shell while another tile has one', (
+        tester,
+      ) async {
+        await pumpPage(tester);
+        await pressShortcut(tester, LogicalKeyboardKey.keyV);
+        await tester.pump();
+
+        sessions[1].exit();
+        await tester.pump();
+        await tester.pump();
+
+        expect(tiles(tester), hasLength(1));
+        expect(leaveGuard.hasConnectedShell, isTrue);
+      });
+
+      testWidgets('reports no shell when the connection drops', (tester) async {
+        await pumpPage(tester);
+
+        sessions[0].end(
+          const TerminalClosure(reason: TerminalCloseReason.connectionLost),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(tiles(tester), hasLength(1));
+        expect(leaveGuard.hasConnectedShell, isFalse);
+      });
+
+      testWidgets('reports no shell once disposed', (tester) async {
+        await pumpPage(tester);
+
+        await tester.pumpWidget(const SizedBox());
+
+        expect(leaveGuard.hasConnectedShell, isFalse);
+        verify(beforeUnloadPrompt.disable).called(greaterThan(0));
+      });
     });
 
     testWidgets('focuses the terminal on load', (tester) async {

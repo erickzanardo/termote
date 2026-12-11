@@ -65,5 +65,9 @@
     "terminalFocusLeftShortcutLabel": "Enfocar la terminal de la izquierda",
     "terminalFocusDownShortcutLabel": "Enfocar la terminal de abajo",
     "terminalFocusUpShortcutLabel": "Enfocar la terminal de arriba",
-    "terminalFocusRightShortcutLabel": "Enfocar la terminal de la derecha"
+    "terminalFocusRightShortcutLabel": "Enfocar la terminal de la derecha",
+    "terminalLeaveDialogTitle": "¿Salir de la terminal?",
+    "terminalLeaveDialogMessage": "Tu sesión de shell terminará y todo lo que se esté ejecutando en ella se detendrá. Los archivos del contenedor se conservan.",
+    "terminalLeaveDialogStayButton": "Quedarse",
+    "terminalLeaveDialogLeaveButton": "Salir"
 }

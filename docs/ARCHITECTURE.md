@@ -249,6 +249,33 @@ Cmd+Shift+J (Downloads), Safari for Cmd+Shift+L (sidebar) and Cmd+Shift+S
 (Save As), and Firefox for Ctrl/Cmd+Shift+S (screenshot). If a browser takes
 one of them, installing Termote as a PWA usually avoids it.
 
+### Leaving the terminal page
+
+Leaving the terminal page ends every tile's shell, so it asks first while at
+least one shell is connected. `TerminalLeaveGuard`
+(`lib/terminal/leave_guard/`) is created with the router; the page tells it
+whether any tile is connected, and it is consulted in two places:
+
+- **In-app navigation**: the terminal route's `GoRoute.onExit` calls
+  `confirmLeave`, which shows the "Leave terminal?" dialog (Stay is focused
+  and is the answer on Esc). go_router calls `onExit` from `setNewRoutePath`
+  for every location change, so the browser's back button and back
+  gestures/shortcuts (the browser reports the previous location), `go` calls
+  and redirects such as a logout all go through it. When the user stays, the
+  location is not applied and Flutter's `Router` reports the terminal location
+  back to the browser, so the URL returns to the terminal page; going back
+  again works as before. The app bar's back arrow asks *before* calling
+  `context.go`, then lets the next `onExit` through, so staying there touches
+  no browser history at all.
+- **Closing or reloading the tab**: a `beforeunload` listener
+  (`BeforeUnloadPrompt`, a no-op outside the browser) is registered only
+  while a shell is connected, and removed when none is or the page is
+  disposed. Browsers show their own "Leave site?" prompt there; the text
+  can't be changed.
+
+Nothing asks when no shell is connected: while connecting, after the shell
+exits or the connection drops, and once the last tile closed.
+
 ### Local development
 
 Run `flutter run -d chrome` against the Go server in a dev mode that allows CORS

@@ -28,6 +28,7 @@ dependencies:
     path: packages/terminal_repository
   termote_api_client:
     path: packages/termote_api_client
+  web: ^1.1.1
   xterm: ^4.0.0
 
 dependency_overrides:

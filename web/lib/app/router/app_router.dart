@@ -18,11 +18,16 @@ import 'package:termote/terminal/terminal.dart';
 /// Unauthenticated users are sent to the [LoginPage] and authenticated users
 /// away from it. The location the user asked for is kept in the `from` query
 /// parameter, so a page refresh or a login lands back on it.
+///
+/// Leaving the [TerminalPage] while a shell is connected asks first, through
+/// the [terminalLeaveGuard].
 GoRouter createAppRouter({
   required AppBloc appBloc,
   required Listenable refreshListenable,
   String initialLocation = HomePage.path,
+  TerminalLeaveGuard? terminalLeaveGuard,
 }) {
+  final leaveGuard = terminalLeaveGuard ?? TerminalLeaveGuard();
   return GoRouter(
     initialLocation: initialLocation,
     refreshListenable: refreshListenable,
@@ -42,8 +47,12 @@ GoRouter createAppRouter({
         routes: [
           GoRoute(
             path: TerminalPage.path,
+            // Also called by the browser's back button, through the new
+            // location it reports, and by redirects such as a logout.
+            onExit: (context, state) => leaveGuard.confirmLeave(context),
             builder: (context, state) => TerminalPage(
               containerId: state.pathParameters['id']!,
+              leaveGuard: leaveGuard,
               containerName:
                   state.uri.queryParameters[TerminalPage.nameParameter],
             ),

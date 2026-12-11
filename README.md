@@ -21,6 +21,8 @@ and start it with one `docker compose up`.
   Clicking a tile focuses it too, and the terminal menu lists the shortcuts.
   Some browsers keep a few of these keys for themselves; see
   [Terminal tiling](docs/ARCHITECTURE.md#terminal-tiling).
+- Leaving the terminal page, or closing or reloading its tab, asks first
+  while a shell is connected, since leaving ends it.
 
 > **Security warning.** Termote mounts the host's Docker socket, which gives
 > it root on the host. Anyone who can log in to Termote controls the server.

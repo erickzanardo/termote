@@ -1,5 +1,6 @@
 import 'package:bloc_test/bloc_test.dart';
 import 'package:containers_repository/containers_repository.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:termote/home/home.dart';
 import 'package:termote/terminal/terminal.dart';
 
@@ -30,3 +31,5 @@ class MockTerminalSettingsCubit extends MockCubit<TerminalSettingsState>
 
 class MockTileLayoutCubit extends MockCubit<TileLayoutState>
     implements TileLayoutCubit;
+
+class MockBeforeUnloadPrompt extends Mock implements BeforeUnloadPrompt;
