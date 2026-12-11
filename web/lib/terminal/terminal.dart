@@ -1,5 +1,6 @@
 export 'bloc/terminal_bloc.dart';
 export 'cubit/terminal_settings_cubit.dart';
+export 'leave_guard/leave_guard.dart';
 export 'tiling/tiling.dart';
 export 'view/terminal_page.dart';
 export 'widgets/terminal_input_handler.dart';

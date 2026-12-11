@@ -283,5 +283,21 @@
     "terminalFocusRightShortcutLabel": "Focus the terminal on the right",
     "@terminalFocusRightShortcutLabel": {
         "description": "Shortcut that focuses the terminal tile on the right"
+    },
+    "terminalLeaveDialogTitle": "Leave terminal?",
+    "@terminalLeaveDialogTitle": {
+        "description": "Title of the dialog shown before leaving the terminal page while a shell is connected"
+    },
+    "terminalLeaveDialogMessage": "Your shell session will end and anything running in it will stop. Files in the container are kept.",
+    "@terminalLeaveDialogMessage": {
+        "description": "Body of the dialog shown before leaving the terminal page"
+    },
+    "terminalLeaveDialogStayButton": "Stay",
+    "@terminalLeaveDialogStayButton": {
+        "description": "Button that stays on the terminal page, keeping the shell"
+    },
+    "terminalLeaveDialogLeaveButton": "Leave",
+    "@terminalLeaveDialogLeaveButton": {
+        "description": "Button that leaves the terminal page, ending the shell"
     }
 }

@@ -10,13 +10,19 @@ import 'package:termote/home/home.dart';
 import 'package:termote/l10n/l10n.dart';
 import 'package:termote/terminal/bloc/terminal_bloc.dart';
 import 'package:termote/terminal/cubit/terminal_settings_cubit.dart';
+import 'package:termote/terminal/leave_guard/leave_guard.dart';
 import 'package:termote/terminal/tiling/tiling.dart';
 import 'package:termote/terminal/widgets/terminal_screen.dart';
 import 'package:termote/terminal/widgets/terminal_tile.dart';
 import 'package:termote/terminal/widgets/tile_shortcuts.dart';
 
 class TerminalPage extends StatelessWidget {
-  const new({required this.containerId, this.containerName, super.key});
+  const new({
+    required this.containerId,
+    required this.leaveGuard,
+    this.containerName,
+    super.key,
+  });
 
   /// Path relative to the home route: `/containers/:id/terminal`.
   static const path = 'containers/:id/terminal';
@@ -37,6 +43,9 @@ class TerminalPage extends StatelessWidget {
   /// The name of the container; its id is shown when unknown.
   final String? containerName;
 
+  /// Told whether a shell is connected, so leaving asks first.
+  final TerminalLeaveGuard leaveGuard;
+
   @override
   Widget build(BuildContext context) {
     return MultiBlocProvider(
@@ -54,6 +63,7 @@ class TerminalPage extends StatelessWidget {
       ],
       child: TerminalPageView(
         containerId: containerId,
+        leaveGuard: leaveGuard,
         title: containerName ?? containerId,
       ),
     );
@@ -70,7 +80,12 @@ const minTileRows = 5;
 /// bar can act on the focused tile, and keeps the keyboard focus on the
 /// tile the cubit says is focused.
 class TerminalPageView extends StatefulWidget {
-  const new({required this.containerId, required this.title, super.key});
+  const new({
+    required this.containerId,
+    required this.title,
+    required this.leaveGuard,
+    super.key,
+  });
 
   /// The container the shells run in.
   final String containerId;
@@ -78,19 +93,36 @@ class TerminalPageView extends StatefulWidget {
   /// The container name shown in the app bar.
   final String title;
 
+  /// Told whether a shell is connected, so leaving asks first.
+  final TerminalLeaveGuard leaveGuard;
+
   @override
   State<TerminalPageView> createState() => _TerminalPageViewState();
 }
 
 /// What a tile owns for its whole life.
 class _Tile {
-  new({required this.bloc, required this.focusNode});
+  new({
+    required this.bloc,
+    required this.focusNode,
+    required VoidCallback onStateChanged,
+  }) : _subscription = bloc.stream.listen((_) => onStateChanged());
 
   final TerminalBloc bloc;
   final FocusNode focusNode;
+  final StreamSubscription<TerminalState> _subscription;
+
+  /// Whether its shell is connected, so leaving would end it.
+  bool get connected => bloc.state.status == TerminalStatus.connected;
+
+  /// Closes its shell; its [focusNode] is left to the caller.
+  void close() {
+    unawaited(_subscription.cancel());
+    unawaited(bloc.close());
+  }
 
   void dispose() {
-    unawaited(bloc.close());
+    close();
     focusNode.dispose();
   }
 }
@@ -116,7 +148,7 @@ class _TerminalPageViewState extends State<TerminalPageView> {
     ];
     _tiles.removeWhere((id, _) => !ids.contains(id));
     for (final tile in removed) {
-      unawaited(tile.bloc.close());
+      tile.close();
       // Its terminal still holds the focus node until the next frame.
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => tile.focusNode.dispose(),
@@ -131,11 +163,19 @@ class _TerminalPageViewState extends State<TerminalPageView> {
             containerId: widget.containerId,
           )..add(const TerminalConnectRequested()),
           focusNode: FocusNode(debugLabel: 'terminal $id'),
+          onStateChanged: _reportConnected,
         ),
       );
     }
+    _reportConnected();
     _focusTerminal();
   }
+
+  /// Tells the leave guard whether leaving would end a connected shell.
+  void _reportConnected() => widget.leaveGuard.setConnected(
+    this,
+    connected: _tiles.values.any((tile) => tile.connected),
+  );
 
   /// Gives the keyboard focus to the focused tile, once it is on screen.
   void _focusTerminal() => _tiles[_layout.focusedId]?.focusNode.requestFocus();
@@ -169,6 +209,7 @@ class _TerminalPageViewState extends State<TerminalPageView> {
     for (final tile in _tiles.values) {
       tile.dispose();
     }
+    widget.leaveGuard.setConnected(this, connected: false);
     super.dispose();
   }
 
@@ -185,7 +226,10 @@ class _TerminalPageViewState extends State<TerminalPageView> {
             key: const Key('terminalPageView_back_iconButton'),
             tooltip: l10n.terminalBackTooltip,
             icon: const Icon(Icons.arrow_back),
-            onPressed: () => context.go(HomePage.path),
+            onPressed: () => widget.leaveGuard.leave(
+              context,
+              () => context.go(HomePage.path),
+            ),
           ),
           title: Text(l10n.terminalPageTitle(widget.title)),
           actions: [
