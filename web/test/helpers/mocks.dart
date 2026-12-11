@@ -27,3 +27,6 @@ class MockTerminalBloc extends MockBloc<TerminalEvent, TerminalState>
 
 class MockTerminalSettingsCubit extends MockCubit<TerminalSettingsState>
     implements TerminalSettingsCubit;
+
+class MockTileLayoutCubit extends MockCubit<TileLayoutState>
+    implements TileLayoutCubit;
