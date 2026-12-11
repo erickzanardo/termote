@@ -6,7 +6,7 @@
 #   2. server – builds a static Go binary for the target platform
 #   3. final  – distroless runtime with just the binary and the web build
 
-ARG FLUTTER_VERSION=3.50.1
+ARG FLUTTER_VERSION=3.50.2
 ARG GO_VERSION=1.27
 
 # ---------------------------------------------------------------------------
