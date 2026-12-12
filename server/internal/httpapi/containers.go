@@ -18,7 +18,9 @@ import (
 type ContainerService interface {
 	List(ctx context.Context) ([]containers.Container, error)
 	Get(ctx context.Context, id string) (containers.Container, error)
-	Create(ctx context.Context, name, image string) (containers.Container, error)
+	Create(ctx context.Context, name, image string, memory int64) (containers.Container, error)
+	SetMemory(ctx context.Context, id string, memory int64) (containers.Container, error)
+	MemoryLimits() containers.MemoryLimits
 	Pause(ctx context.Context, id string) error
 	Resume(ctx context.Context, id string) error
 	Remove(ctx context.Context, id string) error
@@ -26,7 +28,8 @@ type ContainerService interface {
 
 var _ ContainerService = (*containers.Service)(nil)
 
-const maxCreateBody = 4 << 10
+// maxBodySize bounds request bodies.
+const maxBodySize = 4 << 10
 
 type containerHandlers struct {
 	svc    ContainerService
@@ -36,6 +39,8 @@ type containerHandlers struct {
 func (h containerHandlers) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/containers", h.list)
 	mux.HandleFunc("POST /api/containers", h.create)
+	mux.HandleFunc("PATCH /api/containers/{id}", h.update)
+	mux.HandleFunc("GET /api/limits", h.limits)
 	mux.HandleFunc("POST /api/containers/{id}/pause", h.pause)
 	mux.HandleFunc("POST /api/containers/{id}/resume", h.resume)
 	mux.HandleFunc("DELETE /api/containers/{id}", h.remove)
@@ -57,30 +62,82 @@ type listResponse struct {
 	Containers []containers.Container `json:"containers"`
 }
 
+type limitsResponse struct {
+	Memory containers.MemoryLimits `json:"memory"`
+}
+
+func (h containerHandlers) limits(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, limitsResponse{Memory: h.svc.MemoryLimits()})
+}
+
 type createContainerRequest struct {
 	Name  string `json:"name"`
 	Image string `json:"image"`
+	// Memory is the memory limit in bytes; the default limit when absent.
+	Memory *int64 `json:"memory"`
 }
 
 func (h containerHandlers) create(w http.ResponseWriter, r *http.Request) {
 	var req createContainerRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCreateBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "invalid request body")
+	if !decodeBody(w, r, &req) {
 		return
 	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "invalid request body")
-		return
+	var memory int64
+	if req.Memory != nil {
+		if *req.Memory == 0 {
+			// 0 would mean the default to the service: refuse it like any
+			// other value below the minimum.
+			h.fail(w, fmt.Errorf("%w: the minimum is 6 MiB", containers.ErrInvalidMemory))
+			return
+		}
+		memory = *req.Memory
 	}
 
-	c, err := h.svc.Create(r.Context(), req.Name, req.Image)
+	c, err := h.svc.Create(r.Context(), req.Name, req.Image, memory)
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, c)
+}
+
+type updateContainerRequest struct {
+	// Memory is the new memory limit in bytes. Required: it is the only
+	// setting that can be changed.
+	Memory *int64 `json:"memory"`
+}
+
+func (h containerHandlers) update(w http.ResponseWriter, r *http.Request) {
+	var req updateContainerRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.Memory == nil {
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "memory is required")
+		return
+	}
+	c, err := h.svc.SetMemory(r.Context(), r.PathValue("id"), *req.Memory)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+// decodeBody decodes a single JSON object into v, refusing unknown fields,
+// and answers 400 when it cannot.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "invalid request body")
+		return false
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "invalid request body")
+		return false
+	}
+	return true
 }
 
 func (h containerHandlers) pause(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +173,8 @@ func (h containerHandlers) fail(w http.ResponseWriter, err error) {
 		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidName, err.Error())
 	case errors.Is(err, containers.ErrInvalidImage):
 		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidImage, err.Error())
+	case errors.Is(err, containers.ErrInvalidMemory):
+		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidMemory, err.Error())
 	case errors.Is(err, containers.ErrImageNotFound):
 		// The user's mistake, not an upstream failure: an image that does
 		// not exist or that the registry refuses to serve without login.

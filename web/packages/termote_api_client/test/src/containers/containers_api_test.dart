@@ -9,7 +9,8 @@ class _MockHttpClient extends Mock implements http.Client;
 
 const _containerBody =
     '{"id":"abc123","name":"dev","image":"ubuntu:24.04",'
-    '"status":"running","createdAt":"2026-12-09T10:30:00Z"}';
+    '"status":"running","createdAt":"2026-12-09T10:30:00Z",'
+    '"memory":1073741824}';
 
 final _container = ContainerDto(
   id: 'abc123',
@@ -17,6 +18,7 @@ final _container = ContainerDto(
   image: 'ubuntu:24.04',
   status: 'running',
   createdAt: DateTime.utc(2026, 12, 9, 10, 30),
+  memory: 1073741824,
 );
 
 void main() {
@@ -57,6 +59,85 @@ void main() {
         ),
       ).thenAnswer((_) async => response);
     }
+
+    void stubPatch(http.Response response) {
+      when(
+        () => httpClient.patch(
+          any(),
+          headers: any(named: 'headers'),
+          body: any(named: 'body'),
+        ),
+      ).thenAnswer((_) async => response);
+    }
+
+    group('memoryLimits', () {
+      test('gets the memory limits', () async {
+        stubGet(
+          http.Response(
+            '{"memory":{"default":1073741824,"min":6291456,"max":0}}',
+            200,
+          ),
+        );
+        expect(
+          await client.memoryLimits(),
+          equals(
+            const MemoryLimitsDto(
+              defaultMemory: 1073741824,
+              min: 6291456,
+              max: 0,
+            ),
+          ),
+        );
+        verify(() => httpClient.get(Uri.parse('/api/limits'))).called(1);
+      });
+
+      test('throws MalformedResponseException on unexpected shape', () {
+        stubGet(http.Response('{"memory":1}', 200));
+        expect(client.memoryLimits, throwsA(isA<MalformedResponseException>()));
+      });
+    });
+
+    group('updateContainerMemory', () {
+      test('patches the memory as json', () async {
+        stubPatch(http.Response(_containerBody, 200));
+        expect(
+          await client.updateContainerMemory('abc123', 1073741824),
+          equals(_container),
+        );
+        verify(
+          () => httpClient.patch(
+            Uri.parse('/api/containers/abc123'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'memory': 1073741824}),
+          ),
+        ).called(1);
+      });
+
+      test('rejects an invalid id', () {
+        expect(
+          () => client.updateContainerMemory('..', 1073741824),
+          throwsA(isA<ArgumentError>()),
+        );
+      });
+
+      test('throws ServerException on an invalid memory', () {
+        stubPatch(
+          http.Response(
+            '{"error":{"code":"invalid_memory",'
+            '"message":"invalid memory limit: the minimum is 6 MiB"}}',
+            400,
+          ),
+        );
+        expect(
+          () => client.updateContainerMemory('abc123', 1),
+          throwsA(
+            isA<ServerException>()
+                .having((e) => e.statusCode, 'statusCode', 400)
+                .having((e) => e.code, 'code', ApiErrorCodes.invalidMemory),
+          ),
+        );
+      });
+    });
 
     group('listContainers', () {
       test('gets the containers', () async {
@@ -120,6 +201,18 @@ void main() {
           ).called(1);
         });
       }
+
+      test('posts the memory when given', () async {
+        stubPost(http.Response(_containerBody, 201));
+        await client.createContainer(name: 'dev', memory: 1073741824);
+        verify(
+          () => httpClient.post(
+            Uri.parse('/api/containers'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'name': 'dev', 'memory': 1073741824}),
+          ),
+        ).called(1);
+      });
 
       test('trims the image', () async {
         stubPost(http.Response(_containerBody, 201));

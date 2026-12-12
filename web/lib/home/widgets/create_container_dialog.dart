@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:containers_repository/containers_repository.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart' hide Container;
 import 'package:termote/home/cubit/create_container_cubit.dart';
+import 'package:termote/home/memory/memory_field.dart';
 import 'package:termote/l10n/l10n.dart';
 
 /// Shows the [CreateContainerDialog].
@@ -16,7 +19,11 @@ Future<Container?> showCreateContainerDialog(BuildContext context) {
     // dialog closes itself once done, or through its cancel button.
     barrierDismissible: false,
     builder: (_) => BlocProvider(
-      create: (_) => CreateContainerCubit(containersRepository: repository),
+      create: (_) {
+        final cubit = CreateContainerCubit(containersRepository: repository);
+        unawaited(cubit.loadMemoryLimits());
+        return cubit;
+      },
       child: const CreateContainerDialog(),
     ),
   );
@@ -45,6 +52,8 @@ class CreateContainerDialog extends StatelessWidget {
       child: PopScope(
         canPop: !inProgress,
         child: AlertDialog(
+          // Scrolls on short screens, e.g. with the keyboard open.
+          scrollable: true,
           title: Text(l10n.createContainerDialogTitle),
           content: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 280, maxWidth: 400),
@@ -79,6 +88,8 @@ class CreateContainerDialog extends StatelessWidget {
                   onChanged: cubit.imageChanged,
                   onSubmitted: (_) => cubit.submit(),
                 ),
+                const SizedBox(height: 16),
+                const _MemoryField(),
                 if (inProgress) const _InProgressHint(),
                 const _CreateContainerErrorText(),
               ],
@@ -94,6 +105,25 @@ class CreateContainerDialog extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _MemoryField extends StatelessWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext context) {
+    final cubit = context.read<CreateContainerCubit>();
+    final state = context.watch<CreateContainerCubit>().state;
+    return MemoryField(
+      value: state.memory,
+      limits: state.memoryLimits,
+      error: state.memoryError,
+      enabled: state.status != CreateContainerStatus.inProgress,
+      helperText: context.l10n.createContainerMemoryHelper,
+      onChanged: cubit.memoryChanged,
+      onSubmitted: (_) => cubit.submit(),
     );
   }
 }

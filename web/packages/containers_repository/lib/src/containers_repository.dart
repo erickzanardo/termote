@@ -19,17 +19,42 @@ class ContainersRepository {
     return containers.map(_toContainer).toList();
   });
 
+  /// Returns the memory limits a container may be given.
+  Future<MemoryLimits> memoryLimits() => _guard(() async {
+    final limits = await _apiClient.memoryLimits();
+    return MemoryLimits(
+      defaultMemory: limits.defaultMemory,
+      min: limits.min,
+      max: limits.max,
+    );
+  });
+
   /// Creates and starts a container called [name].
   ///
-  /// When [image] is omitted or blank the server uses its default image.
+  /// When [image] is omitted or blank the server uses its default image, and
+  /// when [memory] (a limit in bytes) is omitted its default memory limit.
   /// Throws [ContainerNameConflictFailure] when [name] is already in use and
   /// [ContainerImageFailure] when the image cannot be pulled.
-  Future<Container> createContainer({required String name, String? image}) =>
-      _guard(creating: true, () async {
-        final container = await _apiClient.createContainer(
-          name: name,
-          image: image,
-        );
+  Future<Container> createContainer({
+    required String name,
+    String? image,
+    int? memory,
+  }) => _guard(creating: true, () async {
+    final container = await _apiClient.createContainer(
+      name: name,
+      image: image,
+      memory: memory,
+    );
+    return _toContainer(container);
+  });
+
+  /// Sets the memory limit of the container with [id] to [memory] bytes,
+  /// keeping its files and processes, and returns the updated container.
+  ///
+  /// Throws [InvalidContainerFailure] when the limit is out of range.
+  Future<Container> updateContainerMemory(String id, int memory) =>
+      _guard(() async {
+        final container = await _apiClient.updateContainerMemory(id, memory);
         return _toContainer(container);
       });
 
@@ -51,6 +76,7 @@ class ContainersRepository {
     image: dto.image,
     status: ContainerStatus.fromApi(dto.status),
     createdAt: dto.createdAt,
+    memory: dto.memory,
   );
 
   /// Runs [action], turning API errors into [ContainersFailure]s.

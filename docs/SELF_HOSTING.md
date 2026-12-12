@@ -41,11 +41,19 @@ message listing all problems (see `docker compose logs termote`).
 | Variable | Default | Description |
 | --- | --- | --- |
 | `TERMOTE_DEFAULT_IMAGE` | `ubuntu:24.04` | Image used when a container is created without one. Any image reference Docker accepts, such as `debian:12` or `ghcr.io/org/image:tag`. |
-| `TERMOTE_CONTAINER_MEMORY` | no limit | Memory limit applied to new containers, as a Docker-style size: `512m`, `1g`, or a number of bytes. Minimum `6m`. Leave empty for no limit. |
+| `TERMOTE_CONTAINER_MEMORY` | no limit, or `TERMOTE_CONTAINER_MEMORY_MAX` when that is set | Default memory limit for new containers, as a Docker-style size: `512m`, `1g`, or a number of bytes. Minimum `6m`. Leave empty for no limit. Users can pick another limit when creating a container, and change it later. |
+| `TERMOTE_CONTAINER_MEMORY_MAX` | no maximum | Largest memory limit users may pick, in the same format. Minimum `6m`, and at least `TERMOTE_CONTAINER_MEMORY`. When set, users cannot create a container without a memory limit. |
 | `TERMOTE_CONTAINER_CPUS` | no limit | CPU limit applied to new containers, as a decimal number of CPUs such as `0.5` or `2`. Minimum `0.01`. Leave empty for no limit. |
 
-Limits apply to containers created after the change; existing containers keep
-the limits they were created with.
+Default limits apply to containers created after the change; existing
+containers keep their limits. A container's memory limit can be changed from
+its card in the web app, without losing its files: a running container gets
+the new limit right away, a stopped one when it starts.
+
+Memory limits come without swap: a container that reaches its limit cannot
+spill into swap. Lowering a limit below what a container uses makes the kernel
+reclaim memory, and kill processes when it cannot; the web app warns before
+lowering a limit.
 
 ### Set by the compose file or the image
 
@@ -368,7 +376,8 @@ Containers created by Termote:
 
 - run `sleep infinity` under an init process and stay up until you pause or
   delete them;
-- get the default CPU and memory limits from `.env`, if set;
+- get the default CPU and memory limits from `.env`, if set, or the memory
+  limit picked when creating them;
 - join the `termote-workloads` network, which keeps them away from the
   `termote` service and Caddy, but still gives them internet access;
 - share the host's kernel, like any Docker container.

@@ -59,6 +59,46 @@ void main() {
       verify(() => cubit.imageChanged('alpine')).called(1);
     });
 
+    testWidgets('shows and forwards the memory limit', (tester) async {
+      await pumpDialog(
+        tester,
+        const CreateContainerState(name: 'alpha', memory: '1 GB'),
+      );
+
+      expect(find.text('Memory limit'), findsOneWidget);
+      expect(
+        find.text(
+          'A size with a unit, such as 512m or 2g. '
+          "Leave blank for the server's default.",
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const Key('memoryField_textField')),
+        '2g',
+      );
+      verify(() => cubit.memoryChanged('2g')).called(1);
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      verify(() => cubit.submit()).called(1);
+    });
+
+    testWidgets('shows why a memory limit is invalid', (tester) async {
+      await pumpDialog(
+        tester,
+        const CreateContainerState(name: 'alpha', memory: 'lots'),
+      );
+
+      expect(
+        find.text('Enter a size with a unit, such as 512m or 2g.'),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<FilledButton>(find.byKey(submitButton)).onPressed,
+        isNull,
+      );
+    });
+
     testWidgets('shows why a name is invalid', (tester) async {
       await pumpDialog(tester, const CreateContainerState(name: '-a'));
 
@@ -180,7 +220,16 @@ void main() {
     /// What the last opened dialog resolves to.
     late Future<Container?> result;
 
-    setUp(() => containersRepository = MockContainersRepository());
+    setUp(() {
+      containersRepository = MockContainersRepository();
+      when(() => containersRepository.memoryLimits()).thenAnswer(
+        (_) async => const MemoryLimits(
+          defaultMemory: MemorySize.gb,
+          min: 6 * MemorySize.mb,
+          max: 4 * MemorySize.gb,
+        ),
+      );
+    });
 
     Future<void> openDialog(WidgetTester tester) async {
       await tester.pumpApp(
@@ -205,6 +254,7 @@ void main() {
         () => containersRepository.createContainer(
           name: any(named: 'name'),
           image: any(named: 'image'),
+          memory: any(named: 'memory'),
         ),
       ).thenAnswer((_) => completer.future);
       await openDialog(tester);
@@ -225,8 +275,13 @@ void main() {
 
       expect(find.byType(CreateContainerDialog), findsNothing);
       expect(await result, created);
-      verify(() => containersRepository.createContainer(name: 'alpha'))
-          .called(1);
+      // With the default memory limit filled in.
+      verify(
+        () => containersRepository.createContainer(
+          name: 'alpha',
+          memory: MemorySize.gb,
+        ),
+      ).called(1);
     });
 
     testWidgets('cannot be dismissed while creating', (tester) async {
@@ -236,6 +291,7 @@ void main() {
         () => containersRepository.createContainer(
           name: any(named: 'name'),
           image: any(named: 'image'),
+          memory: any(named: 'memory'),
         ),
       ).thenAnswer((_) => completer.future);
       await openDialog(tester);

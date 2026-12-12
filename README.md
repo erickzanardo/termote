@@ -92,7 +92,8 @@ every variable.
 | `TERMOTE_DOMAIN` | (required with Caddy) | Domain Caddy serves and gets a certificate for. |
 | `COMPOSE_PROFILES` | `caddy` | Leave empty to run your own reverse proxy instead of Caddy. |
 | `TERMOTE_DEFAULT_IMAGE` | `ubuntu:24.04` | Image for new containers when none is given. |
-| `TERMOTE_CONTAINER_MEMORY` | no limit | Memory limit for new containers, such as `512m` or `1g`. |
+| `TERMOTE_CONTAINER_MEMORY` | no limit | Default memory limit for new containers, such as `512m` or `1g`. |
+| `TERMOTE_CONTAINER_MEMORY_MAX` | no maximum | Largest memory limit users may pick for a container. |
 | `TERMOTE_CONTAINER_CPUS` | no limit | CPU limit for new containers, such as `0.5` or `2`. |
 | `TERMOTE_SESSION_TTL` | `24h` | How long a login lasts, such as `30m` or `168h`. |
 

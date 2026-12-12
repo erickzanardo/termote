@@ -13,6 +13,7 @@ void main() {
     image: 'ubuntu:24.04',
     status: status,
     createdAt: createdAt,
+    memory: 1024,
   );
 
   group(ContainerStatus, () {
@@ -37,6 +38,16 @@ void main() {
       expect(container(), equals(container()));
       expect(container().hashCode, equals(container().hashCode));
       expect(container(), isNot(equals(container(id: 'other'))));
+      expect(
+        Container(
+          id: 'abc123',
+          name: 'dev',
+          image: 'ubuntu:24.04',
+          status: ContainerStatus.running,
+          createdAt: createdAt,
+        ).memory,
+        equals(0),
+      );
     });
 
     test('copyWith replaces the status', () {
@@ -55,7 +66,8 @@ void main() {
         container().toString(),
         equals(
           'Container(id: abc123, name: dev, image: ubuntu:24.04, '
-          'status: ContainerStatus.running, createdAt: $createdAt)',
+          'status: ContainerStatus.running, createdAt: $createdAt, '
+          'memory: 1024)',
         ),
       );
     });

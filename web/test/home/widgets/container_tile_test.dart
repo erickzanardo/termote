@@ -14,11 +14,15 @@ void main() {
   group('ContainerTile', () {
     late ContainersBloc bloc;
     late GoRouter goRouter;
+    late ContainersRepository containersRepository;
 
     setUp(() {
       bloc = MockContainersBloc();
       when(() => bloc.state).thenReturn(const ContainersState());
       goRouter = MockGoRouter();
+      containersRepository = MockContainersRepository();
+      when(() => containersRepository.memoryLimits())
+          .thenAnswer((_) async => MemoryLimits.fallback);
     });
 
     Future<void> pumpTile(
@@ -34,6 +38,7 @@ void main() {
           ),
         ),
         goRouter: goRouter,
+        containersRepository: containersRepository,
       );
     }
 
@@ -51,6 +56,61 @@ void main() {
       expect(find.text('ubuntu:24.04'), findsOneWidget);
       expect(find.text('Running'), findsOneWidget);
       expect(find.text('Created Dec 9, 2026'), findsOneWidget);
+      expect(find.text('No memory limit'), findsOneWidget);
+    });
+
+    testWidgets('shows the memory limit', (tester) async {
+      await pumpTile(tester, testContainer(memory: 2 * MemorySize.gb));
+
+      expect(find.text('Memory: 2 GB'), findsOneWidget);
+    });
+
+    testWidgets('refreshes the list once the memory is changed', (
+      tester,
+    ) async {
+      when(() => containersRepository.updateContainerMemory(any(), any()))
+          .thenAnswer((_) async => testContainer(memory: MemorySize.gb));
+      await pumpTile(tester, testContainer());
+
+      await tester.tap(
+        find.byKey(const Key('containerTile_memory_iconButton')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Memory limit of alpha'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('memoryField_textField')),
+        '1g',
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const Key('changeMemoryDialog_submit_button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChangeMemoryDialog), findsNothing);
+      verify(
+        () => containersRepository.updateContainerMemory('a1', MemorySize.gb),
+      ).called(1);
+      verify(() => bloc.add(const ContainersRequested())).called(1);
+    });
+
+    testWidgets('does not refresh when the memory change is cancelled', (
+      tester,
+    ) async {
+      await pumpTile(tester, testContainer());
+
+      await tester.tap(
+        find.byKey(const Key('containerTile_memory_iconButton')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('changeMemoryDialog_cancel_button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChangeMemoryDialog), findsNothing);
+      verifyNever(() => bloc.add(any()));
     });
 
     testWidgets('announces the status as plain text', (tester) async {
@@ -132,6 +192,7 @@ void main() {
         findsNothing,
       );
       expect(button(tester, 'delete').onPressed, isNull);
+      expect(button(tester, 'memory').onPressed, isNull);
       expect(button(tester, 'open').onPressed, isNull);
     });
 

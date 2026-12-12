@@ -21,6 +21,7 @@ const (
 	EnvPassword        = "TERMOTE_PASSWORD"
 	EnvDefaultImage    = "TERMOTE_DEFAULT_IMAGE"
 	EnvContainerMemory = "TERMOTE_CONTAINER_MEMORY"
+	EnvContainerMemMax = "TERMOTE_CONTAINER_MEMORY_MAX"
 	EnvContainerCPUs   = "TERMOTE_CONTAINER_CPUS"
 	EnvListenAddr      = "TERMOTE_LISTEN_ADDR"
 	EnvStaticDir       = "TERMOTE_STATIC_DIR"
@@ -43,7 +44,11 @@ type Config struct {
 	Password     string
 	DefaultImage string
 	// ContainerMemory is the default memory limit in bytes; 0 means no limit.
+	// When only ContainerMemoryMax is set, it defaults to that maximum.
 	ContainerMemory int64
+	// ContainerMemoryMax is the largest memory limit users may choose, in
+	// bytes; 0 means no maximum.
+	ContainerMemoryMax int64
 	// ContainerCPUs is the default CPU limit; 0 means no limit.
 	ContainerCPUs float64
 	ListenAddr    string
@@ -100,15 +105,32 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		errs = append(errs, fmt.Errorf("%s: invalid image reference %q", EnvDefaultImage, cfg.DefaultImage))
 	}
 
-	if v := get(EnvContainerMemory, ""); v != "" {
+	memOK := true
+	parseMem := func(key string) int64 {
+		v := get(key, "")
+		if v == "" {
+			return 0
+		}
 		mem, err := ParseMemory(v)
 		switch {
 		case err != nil:
-			errs = append(errs, fmt.Errorf("%s: %w", EnvContainerMemory, err))
+			errs = append(errs, fmt.Errorf("%s: %w", key, err))
+			memOK = false
 		case mem < minContainerMemory:
-			errs = append(errs, fmt.Errorf("%s: %q is below Docker's minimum of 6m", EnvContainerMemory, v))
+			errs = append(errs, fmt.Errorf("%s: %q is below Docker's minimum of 6m", key, v))
+			memOK = false
 		}
-		cfg.ContainerMemory = mem
+		return mem
+	}
+	cfg.ContainerMemory = parseMem(EnvContainerMemory)
+	cfg.ContainerMemoryMax = parseMem(EnvContainerMemMax)
+	if memOK && cfg.ContainerMemoryMax > 0 {
+		switch {
+		case cfg.ContainerMemory == 0:
+			cfg.ContainerMemory = cfg.ContainerMemoryMax
+		case cfg.ContainerMemory > cfg.ContainerMemoryMax:
+			errs = append(errs, fmt.Errorf("%s must not exceed %s", EnvContainerMemory, EnvContainerMemMax))
+		}
 	}
 
 	if v := get(EnvContainerCPUs, ""); v != "" {

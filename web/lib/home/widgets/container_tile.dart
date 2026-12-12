@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart' hide Container;
 import 'package:termote/home/bloc/containers_bloc.dart';
+import 'package:termote/home/widgets/change_memory_dialog.dart';
 import 'package:termote/l10n/l10n.dart';
 import 'package:termote/terminal/terminal.dart';
 
@@ -35,6 +36,11 @@ class ContainerTile extends StatelessWidget {
           ContainerStatusChip(status: container.status),
           Text(container.image),
           Text(l10n.containerCreatedAt(createdAt)),
+          Text(
+            container.memory > 0
+                ? l10n.containerMemory(MemorySize.format(container.memory))
+                : l10n.containerMemoryUnlimited,
+          ),
         ],
       ),
       trailing: Row(
@@ -67,6 +73,22 @@ class ContainerTile extends StatelessWidget {
               icon: const Icon(Icons.play_arrow),
               onPressed: () => bloc.add(ContainerResumeRequested(container.id)),
             ),
+          IconButton(
+            key: const Key('containerTile_memory_iconButton'),
+            tooltip: l10n.containerChangeMemoryTooltip,
+            icon: const Icon(Icons.memory),
+            onPressed: pending
+                ? null
+                : () async {
+                    final updated = await showChangeMemoryDialog(
+                      context,
+                      container: container,
+                    );
+                    if (updated != null) {
+                      bloc.add(const ContainersRequested());
+                    }
+                  },
+          ),
           IconButton(
             key: const Key('containerTile_delete_iconButton'),
             tooltip: l10n.containerDeleteTooltip,

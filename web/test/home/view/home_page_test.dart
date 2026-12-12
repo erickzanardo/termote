@@ -40,6 +40,8 @@ void main() {
       bloc = MockContainersBloc();
       when(() => bloc.state).thenReturn(loaded);
       containersRepository = MockContainersRepository();
+      when(() => containersRepository.memoryLimits())
+          .thenAnswer((_) async => MemoryLimits.fallback);
     });
 
     Future<void> pumpView(WidgetTester tester) => tester.pumpApp(
@@ -88,6 +90,7 @@ void main() {
         () => containersRepository.createContainer(
           name: any(named: 'name'),
           image: any(named: 'image'),
+          memory: any(named: 'memory'),
         ),
       ).thenAnswer((_) async => testContainer());
       await pumpView(tester);

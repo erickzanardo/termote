@@ -58,6 +58,7 @@ TERMOTE_DOMAIN=termote.example.com
 TERMOTE_DEFAULT_IMAGE=ubuntu:24.04
 TERMOTE_CONTAINER_MEMORY=1g        # optional default limits
 TERMOTE_CONTAINER_CPUS=1
+TERMOTE_CONTAINER_MEMORY_MAX=4g    # optional largest memory limit users may pick
 
 # Optional auth settings
 TERMOTE_SESSION_TTL=24h            # session lifetime
@@ -76,11 +77,13 @@ TERMOTE_DEV_CORS_ORIGIN=           # e.g. http://localhost:3000 (localhost only)
 | POST | `/api/auth/logout` | Clears the session |
 | GET | `/api/auth/me` | Used at app start to restore the session |
 | GET | `/api/containers` | Managed containers only |
-| POST | `/api/containers` | `{name, image?}` → pulls the image if missing, creates and starts |
+| POST | `/api/containers` | `{name, image?, memory?}` → pulls the image if missing, creates and starts |
+| PATCH | `/api/containers/{id}` | `{memory}` → changes the memory limit, keeping files and processes |
 | POST | `/api/containers/{id}/pause` | `docker stop` |
 | POST | `/api/containers/{id}/resume` | `docker start` (or unpause, if frozen with `docker pause`) |
 | DELETE | `/api/containers/{id}` | Force remove, with anonymous volumes |
 | GET (WS) | `/api/containers/{id}/terminal` | Interactive shell |
+| GET | `/api/limits` | Memory limits users may pick |
 
 ### Containers payloads
 
@@ -103,13 +106,37 @@ A container is serialized as:
   "name": "dev",
   "image": "ubuntu:24.04",
   "status": "running",
-  "createdAt": "2026-12-09T10:30:00Z"
+  "createdAt": "2026-12-09T10:30:00Z",
+  "memory": 1073741824
 }
 ```
 
 `status` is `running` or `stopped`; Docker's `exited` and `created` states are
 reported as `stopped`, and any other state (e.g. `restarting`, `dead`) is passed
-through as is. `createdAt` is RFC 3339 in UTC, with a `Z` or offset.
+through as is. `createdAt` is RFC 3339 in UTC, with a `Z` or offset. `memory`
+is the memory limit in bytes, `0` for none.
+
+Memory limits are numbers of bytes, from `6291456` (6 MiB, Docker's minimum)
+up to `TERMOTE_CONTAINER_MEMORY_MAX` when set. `POST /api/containers` uses
+`TERMOTE_CONTAINER_MEMORY` when `memory` is absent; `0` is refused, so
+"no limit" is only reachable through the default. `GET /api/limits` answers
+`{"memory": {"default": …, "min": 6291456, "max": …}}`, with `0` for an
+unlimited default or no maximum.
+
+`PATCH /api/containers/{id}` calls Docker's container update: it works on
+running and stopped containers, needs no restart and leaves the filesystem
+alone. A running container gets the new limit at once (its cgroup's
+`memory.max`), a stopped one at its next start. A limit lower than what the
+container uses is accepted: on cgroup v2, the kernel reclaims memory and kills
+processes when it cannot, which the web app warns about. On cgroup v1, the
+kernel refuses the limit when it cannot reclaim enough memory, and the request
+answers `400 invalid_memory` ("the container uses more memory than this
+limit").
+
+Memory limits come without swap: `MemorySwap` is set equal to `Memory`, on
+create and on update. Setting both on update is also required: when only
+`Memory` was set at creation, Docker set the swap limit to twice that, and it
+refuses a memory limit above the swap limit.
 
 `{id}` accepts a container ID, an unambiguous ID prefix or a name. A container
 without the `termote.managed=true` label answers `404` on every route, exactly
@@ -118,10 +145,12 @@ like one that does not exist.
 | Route | Success | Errors |
 |---|---|---|
 | `GET /api/containers` | `200` `{"containers": [<container>…]}` | |
-| `POST /api/containers` | `201` `<container>` | `400` invalid name or image, `409` name in use, `422` image not found or private, `502` registry, pull or start failure |
+| `POST /api/containers` | `201` `<container>` | `400` invalid name, image or memory, `409` name in use, `422` image not found or private, `502` registry, pull or start failure |
+| `PATCH /api/containers/{id}` | `200` `<container>` | `400` invalid body or memory (`invalid_memory`), including a limit below usage on cgroup v1, `404` |
 | `POST /api/containers/{id}/pause` | `204` | `404` unknown or unmanaged id |
 | `POST /api/containers/{id}/resume` | `204` | `404` |
 | `DELETE /api/containers/{id}` | `204` | `404` |
+| `GET /api/limits` | `200` `{"memory": {"default", "min", "max"}}` | |
 
 ### Authentication
 
@@ -163,7 +192,8 @@ like one that does not exist.
 
 - Containers run `sleep infinity` with `init: true` so they stay alive without an
   attached session.
-- Default CPU/memory limits are applied from env vars.
+- Default CPU/memory limits are applied from env vars; the memory limit can
+  be picked at creation and changed later (see above).
 - Containers are attached to a dedicated `termote-workloads` network, isolated
   from the network the Termote app runs on.
 

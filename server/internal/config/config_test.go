@@ -41,6 +41,7 @@ func TestLoadFromAllValues(t *testing.T) {
 		EnvPassword:        " pass ",
 		EnvDefaultImage:    "debian:12",
 		EnvContainerMemory: "1g",
+		EnvContainerMemMax: "4g",
 		EnvContainerCPUs:   "0.5",
 		EnvListenAddr:      "127.0.0.1:9000",
 		EnvStaticDir:       "/srv/web",
@@ -53,17 +54,18 @@ func TestLoadFromAllValues(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	want := Config{
-		Username:        "admin",
-		Password:        " pass ",
-		DefaultImage:    "debian:12",
-		ContainerMemory: 1 << 30,
-		ContainerCPUs:   0.5,
-		ListenAddr:      "127.0.0.1:9000",
-		StaticDir:       "/srv/web",
-		SessionTTL:      2 * time.Hour,
-		CookieSecure:    false,
-		TrustProxy:      true,
-		DevCORSOrigin:   "http://localhost:3000",
+		Username:           "admin",
+		Password:           " pass ",
+		DefaultImage:       "debian:12",
+		ContainerMemory:    1 << 30,
+		ContainerMemoryMax: 4 << 30,
+		ContainerCPUs:      0.5,
+		ListenAddr:         "127.0.0.1:9000",
+		StaticDir:          "/srv/web",
+		SessionTTL:         2 * time.Hour,
+		CookieSecure:       false,
+		TrustProxy:         true,
+		DevCORSOrigin:      "http://localhost:3000",
 	}
 	if cfg != want {
 		t.Fatalf("got %+v, want %+v", cfg, want)
@@ -75,6 +77,7 @@ func TestLoadFromReportsAllErrors(t *testing.T) {
 		EnvUsername:        "   ",
 		EnvDefaultImage:    "Ubuntu:24.04",
 		EnvContainerMemory: "lots",
+		EnvContainerMemMax: "much",
 		EnvContainerCPUs:   "-1",
 		EnvSessionTTL:      "forever",
 		EnvCookieInsecure:  "maybe",
@@ -85,7 +88,7 @@ func TestLoadFromReportsAllErrors(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 	for _, want := range []string{
-		EnvUsername, EnvPassword, EnvDefaultImage, EnvContainerMemory, EnvContainerCPUs,
+		EnvUsername, EnvPassword, EnvDefaultImage, EnvContainerMemory, EnvContainerMemMax, EnvContainerCPUs,
 		EnvSessionTTL, EnvCookieInsecure, EnvTrustProxy, EnvDevCORSOrigin,
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -94,11 +97,41 @@ func TestLoadFromReportsAllErrors(t *testing.T) {
 	}
 }
 
+func TestLoadFromMemoryMax(t *testing.T) {
+	base := map[string]string{EnvUsername: "admin", EnvPassword: "pw"}
+
+	env := maps.Clone(base)
+	env[EnvContainerMemMax] = "2g"
+	cfg, err := LoadFrom(lookupFrom(env))
+	if err != nil || cfg.ContainerMemory != 2<<30 || cfg.ContainerMemoryMax != 2<<30 {
+		t.Fatalf("max only: %+v, %v; want default = max", cfg, err)
+	}
+
+	env[EnvContainerMemory] = "3g"
+	_, err = LoadFrom(lookupFrom(env))
+	if err == nil || !strings.Contains(err.Error(), "must not exceed") {
+		t.Fatalf("default above max: error = %v", err)
+	}
+
+	env[EnvContainerMemory] = "2g"
+	if _, err := LoadFrom(lookupFrom(env)); err != nil {
+		t.Fatalf("default equal to max: %v", err)
+	}
+
+	// An invalid default is reported once, without a comparison against max.
+	env[EnvContainerMemory] = "lots"
+	_, err = LoadFrom(lookupFrom(env))
+	if err == nil || strings.Contains(err.Error(), "must not exceed") {
+		t.Fatalf("invalid default: error = %v", err)
+	}
+}
+
 func TestLoadFromRejectsLimitsBelowDockerMinimum(t *testing.T) {
 	base := map[string]string{EnvUsername: "admin", EnvPassword: "pw"}
 	for _, tc := range []struct{ key, value string }{
 		{EnvContainerMemory, "1m"},
 		{EnvContainerMemory, "4096"},
+		{EnvContainerMemMax, "1m"},
 		{EnvContainerCPUs, "0.001"},
 	} {
 		env := maps.Clone(base)
@@ -110,6 +143,7 @@ func TestLoadFromRejectsLimitsBelowDockerMinimum(t *testing.T) {
 	}
 	for _, tc := range []struct{ key, value string }{
 		{EnvContainerMemory, "6m"},
+		{EnvContainerMemMax, "6m"},
 		{EnvContainerCPUs, "0.01"},
 	} {
 		env := maps.Clone(base)
