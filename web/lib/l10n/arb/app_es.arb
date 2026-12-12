@@ -84,5 +84,12 @@
     "changeMemoryLowerWarning": "Esto reduce el límite. Si el contenedor usa más memoria, el sistema puede terminar algunos de sus procesos.",
     "changeMemorySubmitButton": "Guardar",
     "changeMemoryInProgressLabel": "Guardando el límite de memoria",
-    "changeMemoryInvalidError": "El servidor rechazó el límite de memoria."
+    "changeMemoryInvalidError": "El servidor rechazó el límite de memoria.",
+    "containerCloneTooltip": "Clonar",
+    "cloneContainerDialogTitle": "Clonar {name}",
+    "cloneContainerDialogMessage": "Crea un contenedor nuevo con una copia de los archivos de este y los mismos límites de recursos. Los procesos en ejecución no se copian. Un contenedor en ejecución se congela mientras se copian sus archivos; sus shells abiertas siguen conectadas.",
+    "cloneContainerSubmitButton": "Clonar",
+    "cloneContainerInProgressLabel": "Clonando el contenedor",
+    "cloneContainerInProgressHint": "Copiando los archivos del contenedor. Puede tardar unos minutos si es grande.",
+    "cloneContainerInvalidError": "El servidor rechazó el nombre."
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,19 @@ func (e *ImageError) Error() string { return fmt.Sprintf("image %q: %v", e.Image
 
 // Unwrap returns the underlying error.
 func (e *ImageError) Unwrap() error { return e.Err }
+
+// cloneImageRepo prefixes the repository of the images clones are created
+// from: termote-clone/<name>:<timestamp>.
+const cloneImageRepo = "termote-clone/"
+
+// cloneTimeout bounds a clone. Clones are detached from the request: Docker
+// finishes a commit even when its client is gone, so carrying on (or cleaning
+// up) is the only way not to leave a stray image behind.
+const cloneTimeout = 30 * time.Minute
+
+// lateImageDelays are the waits between the attempts to remove the image of a
+// commit cut short by cloneTimeout, which Docker may still complete later.
+var lateImageDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
 
 // pullTimeout bounds an image pull. Pulls are detached from the request, so a
 // client that gives up on a slow create does not waste a partial download:
@@ -85,8 +99,10 @@ type Docker interface {
 	ContainerUnpause(ctx context.Context, containerID string, options client.ContainerUnpauseOptions) (client.ContainerUnpauseResult, error)
 	ContainerRemove(ctx context.Context, containerID string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
 	ContainerUpdate(ctx context.Context, containerID string, options client.ContainerUpdateOptions) (client.ContainerUpdateResult, error)
+	ContainerCommit(ctx context.Context, containerID string, options client.ContainerCommitOptions) (client.ContainerCommitResult, error)
 	ImageInspect(ctx context.Context, imageID string, inspectOpts ...client.ImageInspectOption) (client.ImageInspectResult, error)
 	ImagePull(ctx context.Context, refStr string, options client.ImagePullOptions) (client.ImagePullResponse, error)
+	ImageRemove(ctx context.Context, imageID string, options client.ImageRemoveOptions) (client.ImageRemoveResult, error)
 	NetworkInspect(ctx context.Context, networkID string, options client.NetworkInspectOptions) (client.NetworkInspectResult, error)
 	NetworkCreate(ctx context.Context, name string, options client.NetworkCreateOptions) (client.NetworkCreateResult, error)
 }
@@ -140,6 +156,9 @@ type Service struct {
 	memoryMax    int64
 	nanoCPUs     int64
 	logger       *slog.Logger
+
+	cloneTimeout    time.Duration
+	lateImageDelays []time.Duration
 }
 
 // New returns a Service.
@@ -155,6 +174,9 @@ func New(opts Options) *Service {
 		memoryMax:    opts.MemoryMax,
 		nanoCPUs:     int64(opts.CPUs * 1e9),
 		logger:       logger,
+
+		cloneTimeout:    cloneTimeout,
+		lateImageDelays: lateImageDelays,
 	}
 }
 
@@ -303,6 +325,17 @@ func (s *Service) Create(ctx context.Context, name, image string, memory int64) 
 		return Container{}, err
 	}
 
+	c, err := s.run(ctx, name, image, resources)
+	if err != nil {
+		return Container{}, err
+	}
+	s.logger.Info("container created", slog.String("id", c.ID), slog.String("name", name), slog.String("image", image))
+	return c, nil
+}
+
+// run creates and starts a managed container from image, which must exist.
+// A container that fails to start is removed.
+func (s *Service) run(ctx context.Context, name, image string, resources container.Resources) (Container, error) {
 	init := true
 	created, err := s.docker.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: name,
@@ -314,6 +347,8 @@ func (s *Service) Create(ctx context.Context, name, image string, memory int64) 
 			Entrypoint: []string{"sleep", "infinity"},
 			Labels:     map[string]string{ManagedLabel: "true"},
 		},
+		// Clone copies a container with docker commit, which skips volumes:
+		// if volumes are ever mounted here, Clone must copy them itself.
 		HostConfig: &container.HostConfig{
 			Init:        &init,
 			NetworkMode: container.NetworkMode(WorkloadsNetwork),
@@ -343,8 +378,194 @@ func (s *Service) Create(ctx context.Context, name, image string, memory int64) 
 		s.discard(ctx, created.ID)
 		return Container{}, fmt.Errorf("%w: container is %s right after start", ErrStart, c.Status)
 	}
-	s.logger.Info("container created", slog.String("id", created.ID), slog.String("name", name), slog.String("image", image))
 	return c, nil
+}
+
+// Clone creates and starts a managed container with a copy of the filesystem
+// of the managed container identified by id, running or not. Processes,
+// shells and memory are not copied. The copy is a `docker commit` of the
+// source into a clone image: a running source is frozen while its files are
+// copied, then carries on, so its shells stay connected. The clone keeps the
+// source's memory and CPU limits.
+//
+// An empty name means "<source>-copy", or "<source>-copy-2" and so on when
+// taken. Whatever was created is removed when a step fails.
+func (s *Service) Clone(ctx context.Context, id, name string) (Container, error) {
+	if name != "" && !ValidName(name) {
+		return Container{}, ErrInvalidName
+	}
+	src, err := s.inspectManaged(ctx, id)
+	if err != nil {
+		return Container{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cloneTimeout)
+	defer cancel()
+
+	// Check the name before the commit, which may be slow. Docker names are
+	// shared with unmanaged containers, so all of them count.
+	taken, err := s.containerNames(ctx)
+	if err != nil {
+		return Container{}, err
+	}
+	srcName := strings.TrimPrefix(src.Name, "/")
+	if name == "" {
+		name = cloneName(srcName, taken)
+	} else if taken[name] {
+		return Container{}, ErrNameConflict
+	}
+	if err := s.ensureNetwork(ctx); err != nil {
+		return Container{}, err
+	}
+
+	image := cloneImageRepo + imageComponent(name) + ":" + time.Now().UTC().Format("20060102-150405.000000000")
+	s.logger.Info("committing container", slog.String("id", src.ID), slog.String("name", srcName), slog.String("image", image))
+	start := time.Now()
+	// Pause (NoPause false) freezes a running source during the commit so
+	// the copy is consistent; Docker unpauses it right after, without a
+	// restart. The source's labels carry over to the image; the change
+	// makes the managed one explicit.
+	if _, err := s.docker.ContainerCommit(ctx, src.ID, client.ContainerCommitOptions{
+		Reference: image,
+		Comment:   "Termote clone of " + srcName,
+		Changes:   []string{"LABEL " + ManagedLabel + "=true"},
+	}); err != nil {
+		s.discardImage(ctx, image)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// Docker completes a commit cut short by the timeout anyway,
+			// usually after the removal above: retry it in the background.
+			go s.discardLateImage(ctx, image)
+		}
+		return Container{}, s.wrap("commit container", err)
+	}
+	var size int64
+	if res, err := s.docker.ImageInspect(ctx, image); err == nil {
+		size = res.Size
+	}
+	s.logger.Info("container committed", slog.String("id", src.ID), slog.String("image", image),
+		slog.Int64("size", size), slog.Duration("duration", time.Since(start)))
+
+	var resources container.Resources
+	if src.HostConfig != nil {
+		r := src.HostConfig.Resources
+		resources = container.Resources{Memory: r.Memory, MemorySwap: r.MemorySwap, NanoCPUs: r.NanoCPUs}
+	}
+	c, err := s.run(ctx, name, image, resources)
+	if err != nil {
+		s.discardImage(ctx, image)
+		return Container{}, err
+	}
+	s.logger.Info("container cloned", slog.String("source", src.ID), slog.String("id", c.ID), slog.String("name", name))
+	return c, nil
+}
+
+// containerNames returns the names of all containers, managed or not.
+func (s *Service) containerNames(ctx context.Context) (map[string]bool, error) {
+	res, err := s.docker.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, fmt.Errorf("list containers: %w", err)
+	}
+	names := map[string]bool{}
+	for _, c := range res.Items {
+		for _, n := range c.Names {
+			names[strings.TrimPrefix(n, "/")] = true
+		}
+	}
+	return names, nil
+}
+
+// cloneName returns the default name of a clone of source: "<source>-copy",
+// then "<source>-copy-2" and so on, skipping taken names. source is shortened
+// when needed to keep the name within 63 characters.
+func cloneName(source string, taken map[string]bool) string {
+	for i := 1; ; i++ {
+		suffix := "-copy"
+		if i > 1 {
+			suffix += "-" + strconv.Itoa(i)
+		}
+		base := source
+		if maxLen := 63 - len(suffix); len(base) > maxLen {
+			base = base[:maxLen]
+		}
+		if name := base + suffix; !taken[name] {
+			return name
+		}
+	}
+}
+
+// imageComponentRE matches runs of characters repository names do not allow.
+var imageComponentRE = regexp.MustCompile(`[^a-z0-9]+`)
+
+// imageComponent turns a container name into a valid repository path
+// component: lowercase, with runs of other characters replaced by "-".
+func imageComponent(name string) string {
+	return strings.Trim(imageComponentRE.ReplaceAllString(strings.ToLower(name), "-"), "-")
+}
+
+// discardImage removes the image of a failed clone, so it is not left
+// behind, and reports whether it removed one. It uses a fresh context: the
+// clone's may be what failed.
+func (s *Service) discardImage(ctx context.Context, image string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	_, err := s.docker.ImageRemove(ctx, image, client.ImageRemoveOptions{PruneChildren: true})
+	if err != nil && !cerrdefs.IsNotFound(err) {
+		s.logger.Error("remove image after failed clone", slog.String("image", image), slog.Any("error", err))
+	}
+	return err == nil
+}
+
+// discardLateImage removes the image of a commit cut short by the clone's
+// timeout once Docker completes it, trying again after each of
+// s.lateImageDelays. If the image does not show up by then, it logs a warning
+// naming it. Like discardImage, it ignores the cancellation and deadline of
+// ctx, which has already expired.
+func (s *Service) discardLateImage(ctx context.Context, image string) {
+	for _, d := range s.lateImageDelays {
+		time.Sleep(d)
+		if s.discardImage(ctx, image) {
+			s.logger.Info("image of timed-out clone removed", slog.String("image", image))
+			return
+		}
+	}
+	s.logger.Warn("image of timed-out clone may be left behind", slog.String("image", image))
+}
+
+// removeCloneImage removes image if it is a Termote clone image that no
+// container uses any more. Without force, Docker refuses to remove an image
+// that another container (running or not) uses: it is then kept, and removed
+// with the last of them. With Docker's classic image store (not containerd),
+// an image that the image of a clone of a clone is built on cannot be deleted
+// either, but Docker does not refuse: it only removes the tag, and the image
+// stays as a dangling <none> image until pruned once the later clone is gone.
+func (s *Service) removeCloneImage(ctx context.Context, image string) {
+	if !strings.HasPrefix(image, cloneImageRepo) {
+		return
+	}
+	res, err := s.docker.ImageInspect(ctx, image)
+	if err != nil {
+		if !cerrdefs.IsNotFound(err) {
+			s.logger.Warn("inspect clone image", slog.String("image", image), slog.Any("error", err))
+		}
+		return
+	}
+	if res.Config == nil || res.Config.Labels[ManagedLabel] != "true" {
+		return
+	}
+	removed, err := s.docker.ImageRemove(ctx, image, client.ImageRemoveOptions{PruneChildren: true})
+	deleted := false
+	for _, item := range removed.Items {
+		deleted = deleted || item.Deleted != ""
+	}
+	switch {
+	case err == nil && deleted:
+		s.logger.Info("clone image removed", slog.String("image", image))
+	case err == nil:
+		s.logger.Info("clone image untagged but kept: a clone of it is built on it", slog.String("image", image))
+	case cerrdefs.IsConflict(err):
+		s.logger.Info("clone image kept: still in use", slog.String("image", image))
+	case !cerrdefs.IsNotFound(err):
+		s.logger.Warn("remove clone image", slog.String("image", image), slog.Any("error", err))
+	}
 }
 
 // discard removes a container that failed to start, so it is not left behind.
@@ -421,7 +642,8 @@ func (s *Service) Resume(ctx context.Context, id string) error {
 	return nil
 }
 
-// Remove force-removes the managed container identified by id.
+// Remove force-removes the managed container identified by id, then its image
+// if it is a clone image that no other container uses.
 func (s *Service) Remove(ctx context.Context, id string) error {
 	info, err := s.inspectManaged(ctx, id)
 	if err != nil {
@@ -431,6 +653,7 @@ func (s *Service) Remove(ctx context.Context, id string) error {
 		return s.wrap("remove container", err)
 	}
 	s.logger.Info("container removed", slog.String("id", info.ID))
+	s.removeCloneImage(ctx, info.Config.Image)
 	return nil
 }
 

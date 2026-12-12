@@ -113,6 +113,56 @@ void main() {
       verifyNever(() => bloc.add(any()));
     });
 
+    testWidgets('refreshes the list once the container is cloned', (
+      tester,
+    ) async {
+      when(() => bloc.state).thenReturn(
+        ContainersState(
+          containers: [
+            testContainer(),
+            testContainer(id: 'b2', name: 'alpha-copy'),
+          ],
+        ),
+      );
+      when(
+        () => containersRepository.cloneContainer(
+          any(),
+          name: any(named: 'name'),
+        ),
+      ).thenAnswer((_) async => testContainer(id: 'c3', name: 'alpha-copy-2'));
+      await pumpTile(tester, testContainer());
+
+      await tester.tap(find.byKey(const Key('containerTile_clone_iconButton')));
+      await tester.pumpAndSettle();
+      expect(find.text('Clone alpha'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const Key('cloneContainerDialog_submit_button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CloneContainerDialog), findsNothing);
+      // The prefilled name skips the names in the list.
+      verify(
+        () => containersRepository.cloneContainer('a1', name: 'alpha-copy-2'),
+      ).called(1);
+      verify(() => bloc.add(const ContainersRequested())).called(1);
+    });
+
+    testWidgets('does not refresh when the clone is cancelled', (tester) async {
+      await pumpTile(tester, testContainer());
+
+      await tester.tap(find.byKey(const Key('containerTile_clone_iconButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('cloneContainerDialog_cancel_button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CloneContainerDialog), findsNothing);
+      verifyNever(() => bloc.add(any()));
+    });
+
     testWidgets('announces the status as plain text', (tester) async {
       final handle = tester.ensureSemantics();
       await pumpTile(tester, testContainer());
@@ -193,6 +243,7 @@ void main() {
       );
       expect(button(tester, 'delete').onPressed, isNull);
       expect(button(tester, 'memory').onPressed, isNull);
+      expect(button(tester, 'clone').onPressed, isNull);
       expect(button(tester, 'open').onPressed, isNull);
     });
 

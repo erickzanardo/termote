@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart' hide Container;
 import 'package:termote/home/bloc/containers_bloc.dart';
 import 'package:termote/home/widgets/change_memory_dialog.dart';
+import 'package:termote/home/widgets/clone_container_dialog.dart';
 import 'package:termote/l10n/l10n.dart';
 import 'package:termote/terminal/terminal.dart';
 
@@ -85,6 +86,25 @@ class ContainerTile extends StatelessWidget {
                       container: container,
                     );
                     if (updated != null) {
+                      bloc.add(const ContainersRequested());
+                    }
+                  },
+          ),
+          IconButton(
+            key: const Key('containerTile_clone_iconButton'),
+            tooltip: l10n.containerCloneTooltip,
+            icon: const Icon(Icons.copy_all_outlined),
+            onPressed: pending
+                ? null
+                : () async {
+                    final copy = await showCloneContainerDialog(
+                      context,
+                      source: container,
+                      takenNames: {
+                        for (final other in bloc.state.containers) other.name,
+                      },
+                    );
+                    if (copy != null) {
                       bloc.add(const ContainersRequested());
                     }
                   },

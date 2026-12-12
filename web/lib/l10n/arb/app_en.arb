@@ -379,5 +379,38 @@
     "changeMemoryInvalidError": "The server rejected the memory limit.",
     "@changeMemoryInvalidError": {
         "description": "Shown when the server rejects the memory limit without giving a reason"
+    },
+    "containerCloneTooltip": "Clone",
+    "@containerCloneTooltip": {
+        "description": "Tooltip of the button that clones a container"
+    },
+    "cloneContainerDialogTitle": "Clone {name}",
+    "@cloneContainerDialogTitle": {
+        "description": "Title of the dialog that clones a container",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "cloneContainerDialogMessage": "Creates a new container with a copy of this one's files and the same resource limits. Running processes are not copied. A running container is frozen while its files are copied; its open shells stay connected.",
+    "@cloneContainerDialogMessage": {
+        "description": "Explains what cloning a container copies"
+    },
+    "cloneContainerSubmitButton": "Clone",
+    "@cloneContainerSubmitButton": {
+        "description": "Label of the button that clones the container"
+    },
+    "cloneContainerInProgressLabel": "Cloning container",
+    "@cloneContainerInProgressLabel": {
+        "description": "Accessibility label of the progress indicator while cloning a container"
+    },
+    "cloneContainerInProgressHint": "Copying the container's files. This can take a few minutes for a big container.",
+    "@cloneContainerInProgressHint": {
+        "description": "Shown while a container is being cloned"
+    },
+    "cloneContainerInvalidError": "The server rejected the name.",
+    "@cloneContainerInvalidError": {
+        "description": "Shown when the server rejects the clone's name without giving a reason"
     }
 }

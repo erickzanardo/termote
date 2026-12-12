@@ -254,6 +254,60 @@ void main() {
       });
     });
 
+    group('cloneContainer', () {
+      test('posts the name as json', () async {
+        stubPost(http.Response(_containerBody, 201));
+        expect(
+          await client.cloneContainer('abc123', name: ' dev-2 '),
+          equals(_container),
+        );
+        verify(
+          () => httpClient.post(
+            Uri.parse('/api/containers/abc123/clone'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'name': 'dev-2'}),
+          ),
+        ).called(1);
+      });
+
+      for (final name in [null, '', '  ']) {
+        test('omits the name when it is "$name"', () async {
+          stubPost(http.Response(_containerBody, 201));
+          await client.cloneContainer('abc123', name: name);
+          verify(
+            () => httpClient.post(
+              Uri.parse('/api/containers/abc123/clone'),
+              headers: {'Content-Type': 'application/json'},
+              body: '{}',
+            ),
+          ).called(1);
+        });
+      }
+
+      test('rejects an invalid id', () {
+        expect(
+          () => client.cloneContainer('..'),
+          throwsA(isA<ArgumentError>()),
+        );
+      });
+
+      test('throws ServerException on a name conflict', () {
+        stubPost(
+          http.Response(
+            '{"error":{"code":"name_conflict",'
+            '"message":"a container with this name already exists"}}',
+            409,
+          ),
+        );
+        expect(
+          () => client.cloneContainer('abc123', name: 'dev'),
+          throwsA(
+            isA<ServerException>().having((e) => e.statusCode, 'status', 409),
+          ),
+        );
+      });
+    });
+
     group('pauseContainer', () {
       test('posts to the pause endpoint', () async {
         stubPost(http.Response('', 204));

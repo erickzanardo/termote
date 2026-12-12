@@ -24,7 +24,7 @@ sealed class ContainersFailure implements Exception {
 }
 
 /// {@template container_name_conflict_failure}
-/// Thrown when creating a container whose name is already in use.
+/// Thrown when creating or cloning a container with a name already in use.
 /// {@endtemplate}
 final class ContainerNameConflictFailure extends ContainersFailure {
   /// {@macro container_name_conflict_failure}

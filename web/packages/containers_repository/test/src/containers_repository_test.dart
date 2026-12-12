@@ -234,6 +234,42 @@ void main() {
       });
     });
 
+    group('cloneContainer', () {
+      test('clones the container and maps the copy', () async {
+        when(() => apiClient.cloneContainer('abc123', name: 'dev-2'))
+            .thenAnswer((_) async => _dto());
+        expect(
+          await repository.cloneContainer('abc123', name: 'dev-2'),
+          equals(_container()),
+        );
+      });
+
+      test('clones without a name', () async {
+        when(() => apiClient.cloneContainer('abc123'))
+            .thenAnswer((_) async => _dto());
+        await repository.cloneContainer('abc123');
+        verify(() => apiClient.cloneContainer('abc123')).called(1);
+      });
+
+      test('throws ContainerNameConflictFailure on 409', () {
+        when(() => apiClient.cloneContainer('abc123', name: 'dev'))
+            .thenThrow(const ServerException(statusCode: 409));
+        expect(
+          () => repository.cloneContainer('abc123', name: 'dev'),
+          throwsA(isA<ContainerNameConflictFailure>()),
+        );
+      });
+
+      test('throws ContainerNotFoundFailure on 404', () {
+        when(() => apiClient.cloneContainer('abc123'))
+            .thenThrow(const ServerException(statusCode: 404));
+        expect(
+          () => repository.cloneContainer('abc123'),
+          throwsA(isA<ContainerNotFoundFailure>()),
+        );
+      });
+    });
+
     group('pauseContainer', () {
       test('pauses the container', () async {
         when(() => apiClient.pauseContainer('abc123')).thenAnswer((_) async {});

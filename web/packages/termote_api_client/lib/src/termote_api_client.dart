@@ -134,6 +134,27 @@ class TermoteApiClient {
     return _decode<ContainerDto>(response, ContainerDto.fromJson);
   }
 
+  /// Creates and starts a copy of the container with [id], with a copy of its
+  /// files and the same resource limits, called [name]. Returns the copy.
+  ///
+  /// When [name] is omitted or blank the server names it `<source>-copy`.
+  /// Copying a big container can take minutes. A name conflict surfaces as a
+  /// [ServerException] with status code `409`.
+  Future<ContainerDto> cloneContainer(String id, {String? name}) async {
+    final trimmedName = name?.trim();
+    final requestName = trimmedName == null || trimmedName.isEmpty
+        ? null
+        : trimmedName;
+    final response = await _send(
+      () => _httpClient.post(
+        _containerUri(id, '/clone'),
+        headers: _jsonHeaders,
+        body: jsonEncode({'name': ?requestName}),
+      ),
+    );
+    return _decode<ContainerDto>(response, ContainerDto.fromJson);
+  }
+
   /// Pauses (stops) the container with [id], keeping its filesystem.
   Future<void> pauseContainer(String id) async {
     await _send(() => _httpClient.post(_containerUri(id, '/pause')));

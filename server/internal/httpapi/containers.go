@@ -24,6 +24,7 @@ type ContainerService interface {
 	Pause(ctx context.Context, id string) error
 	Resume(ctx context.Context, id string) error
 	Remove(ctx context.Context, id string) error
+	Clone(ctx context.Context, id, name string) (containers.Container, error)
 }
 
 var _ ContainerService = (*containers.Service)(nil)
@@ -43,6 +44,7 @@ func (h containerHandlers) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/limits", h.limits)
 	mux.HandleFunc("POST /api/containers/{id}/pause", h.pause)
 	mux.HandleFunc("POST /api/containers/{id}/resume", h.resume)
+	mux.HandleFunc("POST /api/containers/{id}/clone", h.clone)
 	mux.HandleFunc("DELETE /api/containers/{id}", h.remove)
 }
 
@@ -124,12 +126,46 @@ func (h containerHandlers) update(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, c)
 }
 
+type cloneContainerRequest struct {
+	// Name is the clone's name; "<source>-copy" (or -copy-2…) when empty.
+	Name string `json:"name"`
+}
+
+// clone may take minutes for a big container. The server sets no write
+// timeout, so the response is not cut off; the clone itself is detached from
+// the request and completes (or cleans up) even if the client goes away.
+func (h containerHandlers) clone(w http.ResponseWriter, r *http.Request) {
+	var req cloneContainerRequest
+	if !decodeOptionalBody(w, r, &req) {
+		return
+	}
+	c, err := h.svc.Clone(r.Context(), r.PathValue("id"), req.Name)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
 // decodeBody decodes a single JSON object into v, refusing unknown fields,
 // and answers 400 when it cannot.
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decode(w, r, v, false)
+}
+
+// decodeOptionalBody is decodeBody for an optional body: an empty one leaves v
+// unchanged.
+func decodeOptionalBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decode(w, r, v, true)
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any, optional bool) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		if optional && errors.Is(err, io.EOF) {
+			return true
+		}
 		apierror.Write(w, http.StatusBadRequest, apierror.CodeInvalidRequest, "invalid request body")
 		return false
 	}

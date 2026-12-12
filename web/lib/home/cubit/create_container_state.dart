@@ -29,9 +29,6 @@ final class CreateContainerState extends Equatable {
     this.container,
   });
 
-  /// Names the server accepts: it checks the same pattern.
-  static final _namePattern = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$');
-
   final String name;
 
   /// The image to create the container from; blank for the server default.
@@ -55,7 +52,7 @@ final class CreateContainerState extends Equatable {
   final Container? container;
 
   /// Whether [name] is a valid container name.
-  bool get isNameValid => _namePattern.hasMatch(name.trim());
+  bool get isNameValid => isValidContainerName(name.trim());
 
   /// Why [memory] is not accepted, or `null` when it is or is blank.
   MemoryInputError? get memoryError =>
