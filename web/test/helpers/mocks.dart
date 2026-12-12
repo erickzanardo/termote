@@ -38,3 +38,6 @@ class MockTileLayoutCubit extends MockCubit<TileLayoutState>
     implements TileLayoutCubit;
 
 class MockBeforeUnloadPrompt extends Mock implements BeforeUnloadPrompt;
+
+class MockCloneContainerCubit extends MockCubit<CloneContainerState>
+    implements CloneContainerCubit;

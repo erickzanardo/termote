@@ -113,11 +113,14 @@ proxies, the steps below and the [nginx example](#nginx-example) apply.
    `/api/containers/{id}/terminal`. Your proxy must forward the `Upgrade` and
    `Connection` headers, and must not close idle connections in under 30
    seconds (the server pings every 30 seconds).
-5. Forward the `Host` header unchanged. The server checks the WebSocket's
+5. Allow slow responses. Cloning a big container can take several minutes
+   before the server answers; give API requests a response timeout of at
+   least 30 minutes.
+6. Forward the `Host` header unchanged. The server checks the WebSocket's
    `Origin` against the host the browser used, so a rewritten `Host` makes
    terminals fail to connect.
-6. Set `X-Forwarded-For` safely (see below).
-7. Optionally send the same response headers as the bundled
+7. Set `X-Forwarded-For` safely (see below).
+8. Optionally send the same response headers as the bundled
    [`Caddyfile`](../Caddyfile). `Cross-Origin-Opener-Policy: same-origin` and
    `Cross-Origin-Embedder-Policy: require-corp` let the Flutter app render with
    multiple threads, and `Strict-Transport-Security` keeps browsers on HTTPS.
@@ -395,6 +398,13 @@ Do not run untrusted code in them as if they were a sandbox.
   portal first if you want them stopped. They carry the label
   `termote.managed=true`, so `docker ps -a --filter label=termote.managed=true`
   lists them.
+- **Disk usage of clones:** cloning a container saves a copy of its files as
+  a Docker image (`termote-clone/<name>:<timestamp>`), so each clone takes
+  about as much disk space as the files its source added to its image.
+  Deleting a clone from the portal also deletes its image once no other
+  container uses it. `docker images 'termote-clone/*'` lists them; with
+  Docker's classic image store, the image of a clone that was itself cloned
+  stays until removed with `docker rmi` after both are deleted.
 
 ## Troubleshooting
 

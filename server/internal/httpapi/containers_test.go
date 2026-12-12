@@ -83,6 +83,11 @@ func (f *fakeContainers) Remove(_ context.Context, id string) error {
 	return f.err
 }
 
+func (f *fakeContainers) Clone(_ context.Context, id, name string) (containers.Container, error) {
+	f.gotID, f.gotAction, f.gotName = id, "clone", name
+	return sample, f.err
+}
+
 func newContainersRouter(svc ContainerService) http.Handler {
 	return NewRouter(Options{
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -107,6 +112,7 @@ func TestContainersRequireAuth(t *testing.T) {
 		{http.MethodPost, "/api/containers/abc/resume"},
 		{http.MethodDelete, "/api/containers/abc"},
 		{http.MethodPatch, "/api/containers/abc"},
+		{http.MethodPost, "/api/containers/abc/clone"},
 		{http.MethodGet, "/api/limits"},
 	} {
 		if rec := do(t, h, tc.method, tc.path); rec.Code != http.StatusUnauthorized {
@@ -319,6 +325,71 @@ func TestContainersActions(t *testing.T) {
 		svc.err = containers.ErrNotFound
 		if rec := doReq(t, h, authed(t, tc.method, tc.path, c)); rec.Code != http.StatusNotFound {
 			t.Errorf("%s %s not found: status = %d", tc.method, tc.path, rec.Code)
+		}
+	}
+}
+
+func postClone(t *testing.T, path, body string, c *http.Cookie) *http.Request {
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+	r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+	return r
+}
+
+func TestContainersClone(t *testing.T) {
+	svc := &fakeContainers{}
+	h := newContainersRouter(svc)
+	c := loginCookie(t, h)
+
+	rec := doReq(t, h, postClone(t, "/api/containers/abc/clone", `{"name":"dev-2"}`, c))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if svc.gotID != "abc" || svc.gotAction != "clone" || svc.gotName != "dev-2" {
+		t.Fatalf("called %s(%q, %q)", svc.gotAction, svc.gotID, svc.gotName)
+	}
+	var got containers.Container
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got != sample {
+		t.Fatalf("body = %s (%v)", rec.Body, err)
+	}
+
+	// The body and the name are optional.
+	for _, body := range []string{"", "{}", `{"name":""}`} {
+		svc.gotName = "unset"
+		rec := doReq(t, h, postClone(t, "/api/containers/abc/clone", body, c))
+		if rec.Code != http.StatusCreated || svc.gotName != "" {
+			t.Errorf("body %q: status = %d, name = %q", body, rec.Code, svc.gotName)
+		}
+	}
+
+	for _, body := range []string{"not json", `{"name":1}`, `{"name":"a","memory":1}`, `{} {}`} {
+		svc.gotAction = ""
+		rec := doReq(t, h, postClone(t, "/api/containers/abc/clone", body, c))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("body %q: status = %d, want 400", body, rec.Code)
+		}
+		if svc.gotAction != "" {
+			t.Errorf("body %q: service called", body)
+		}
+	}
+
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{containers.ErrNotFound, http.StatusNotFound, "container_not_found"},
+		{containers.ErrNameConflict, http.StatusConflict, "name_conflict"},
+		{containers.ErrInvalidName, http.StatusBadRequest, "invalid_name"},
+		{containers.ErrStart, http.StatusBadGateway, "container_start_failed"},
+		{errors.New("boom"), http.StatusBadGateway, "docker_error"},
+	} {
+		svc.err = tc.err
+		rec := doReq(t, h, postClone(t, "/api/containers/abc/clone", "", c))
+		if rec.Code != tc.status {
+			t.Errorf("%v: status = %d, want %d", tc.err, rec.Code, tc.status)
+		}
+		if code, _ := decodeError(t, rec); code != tc.code {
+			t.Errorf("%v: code = %q, want %q", tc.err, code, tc.code)
 		}
 	}
 }

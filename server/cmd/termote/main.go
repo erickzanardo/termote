@@ -75,6 +75,8 @@ func run(logger *slog.Logger) error {
 
 	terminals := terminal.New(terminal.Options{Docker: docker, Logger: logger})
 
+	// No WriteTimeout: it would cut terminal WebSockets, and requests such as
+	// clones (a docker commit) can take minutes for big containers.
 	srv := &http.Server{
 		Addr: cfg.ListenAddr,
 		Handler: httpapi.NewRouter(httpapi.Options{

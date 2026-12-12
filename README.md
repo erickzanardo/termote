@@ -5,8 +5,8 @@ inside them from a terminal in your browser. You install it on your own server
 and start it with one `docker compose up`.
 
 - Log in to the web portal as a single user, with credentials from env vars.
-- See every container Termote manages, and create, pause, resume, delete or
-  open them.
+- See every container Termote manages, and create, pause, resume, clone,
+  delete or open them. A clone gets a copy of the source's files.
 - Open a container in a full terminal (bash, or `sh` if bash is missing) that
   runs in the browser.
 - Split the terminal into tiles, side by side or stacked. Each tile is its own

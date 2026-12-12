@@ -2,8 +2,8 @@ import 'package:containers_repository/containers_repository.dart';
 import 'package:termote_api_client/termote_api_client.dart';
 
 /// {@template containers_repository}
-/// Lists, creates, pauses, resumes and deletes the containers managed by
-/// Termote.
+/// Lists, creates, clones, pauses, resumes and deletes the containers
+/// managed by Termote.
 ///
 /// Every method throws a [ContainersFailure] when it fails.
 /// {@endtemplate}
@@ -58,6 +58,18 @@ class ContainersRepository {
         return _toContainer(container);
       });
 
+  /// Creates and starts a copy of the container with [id], with a copy of its
+  /// files and the same resource limits, and returns the copy.
+  ///
+  /// When [name] is omitted or blank the server names it `<source>-copy`.
+  /// Copying a big container can take minutes. Throws
+  /// [ContainerNameConflictFailure] when [name] is already in use.
+  Future<Container> cloneContainer(String id, {String? name}) =>
+      _guard(creating: true, () async {
+        final container = await _apiClient.cloneContainer(id, name: name);
+        return _toContainer(container);
+      });
+
   /// Pauses (stops) the container with [id], keeping its filesystem.
   Future<void> pauseContainer(String id) =>
       _guard(() => _apiClient.pauseContainer(id));
@@ -81,7 +93,8 @@ class ContainersRepository {
 
   /// Runs [action], turning API errors into [ContainersFailure]s.
   ///
-  /// A `409` is a name conflict only when [creating] a container.
+  /// A `409` is a name conflict only when [creating] a container, from
+  /// scratch or as a copy.
   static Future<T> _guard<T>(
     Future<T> Function() action, {
     bool creating = false,

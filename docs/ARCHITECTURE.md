@@ -81,7 +81,8 @@ TERMOTE_DEV_CORS_ORIGIN=           # e.g. http://localhost:3000 (localhost only)
 | PATCH | `/api/containers/{id}` | `{memory}` → changes the memory limit, keeping files and processes |
 | POST | `/api/containers/{id}/pause` | `docker stop` |
 | POST | `/api/containers/{id}/resume` | `docker start` (or unpause, if frozen with `docker pause`) |
-| DELETE | `/api/containers/{id}` | Force remove, with anonymous volumes |
+| POST | `/api/containers/{id}/clone` | `{name?}` → `docker commit`, then creates and starts a copy with the same limits |
+| DELETE | `/api/containers/{id}` | Force remove, with anonymous volumes (and its clone image, if unused) |
 | GET (WS) | `/api/containers/{id}/terminal` | Interactive shell |
 | GET | `/api/limits` | Memory limits users may pick |
 
@@ -138,6 +139,37 @@ create and on update. Setting both on update is also required: when only
 `Memory` was set at creation, Docker set the swap limit to twice that, and it
 refuses a memory limit above the swap limit.
 
+`POST /api/containers/{id}/clone` takes an optional `{"name": "…"}` (the body
+may be omitted). Without a name, the clone is called `<source>-copy`, or
+`<source>-copy-2` and so on when taken; names are shared with unmanaged
+containers, so those count too. The server:
+
+1. runs `docker commit` on the source, with `pause` on, into a clone image
+   tagged `termote-clone/<name>:<timestamp>` and labeled
+   `termote.managed=true`. A running source is frozen while its files are
+   copied and unpaused right after: it is not restarted, so its shells stay
+   connected. A stopped source stays stopped;
+2. creates and starts the clone from that image like `POST /api/containers`
+   does (`sleep infinity` entrypoint, `Init`, the workloads network, the
+   managed label), with the source's memory, swap and CPU limits;
+3. on any failure, removes the clone image and container it created.
+
+Only the filesystem is copied: running processes, open shells and memory are
+not. `docker commit` skips volumes; Termote mounts none today, and copying
+them would need more than this. Committing a big container can take minutes:
+the server logs the start, and the end with the image size and duration. It
+sets no write timeout, and the clone is detached from the request, so it
+completes (or cleans up) even if the client gives up; a reverse proxy in front
+must not time out the response sooner.
+
+`DELETE /api/containers/{id}` also removes the container's image when it is a
+labeled `termote-clone/` image no other container uses. Deleting a source
+does not affect its clones, which have their own image. With Docker's classic
+image store, an image that a clone of a clone is built on cannot be removed
+while the later clone exists, and stays when its container is deleted: remove
+it with `docker rmi` once that clone is gone. Docker's containerd image store
+has no such dependency.
+
 `{id}` accepts a container ID, an unambiguous ID prefix or a name. A container
 without the `termote.managed=true` label answers `404` on every route, exactly
 like one that does not exist.
@@ -149,6 +181,7 @@ like one that does not exist.
 | `PATCH /api/containers/{id}` | `200` `<container>` | `400` invalid body or memory (`invalid_memory`), including a limit below usage on cgroup v1, `404` |
 | `POST /api/containers/{id}/pause` | `204` | `404` unknown or unmanaged id |
 | `POST /api/containers/{id}/resume` | `204` | `404` |
+| `POST /api/containers/{id}/clone` | `201` `<container>` | `400` invalid body or name, `404` unknown or unmanaged source, `409` name in use, `502` commit or start failure |
 | `DELETE /api/containers/{id}` | `204` | `404` |
 | `GET /api/limits` | `200` `{"memory": {"default", "min", "max"}}` | |
 

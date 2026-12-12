@@ -7,6 +7,7 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -14,9 +15,12 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/client"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 // fakeDocker is an in-memory Docker. Unset hooks fall back to the in-memory
@@ -43,13 +47,21 @@ type fakeDocker struct {
 	lastList     client.ContainerListOptions
 	lastCreate   client.ContainerCreateOptions
 	netCreateErr error
+
+	imageLabels    map[string]map[string]string
+	imageSize      int64
+	commitErr      error
+	onCommit       func(context.Context)
+	lastCommit     client.ContainerCommitOptions
+	imageRemoveErr error
 }
 
 func newFake() *fakeDocker {
 	return &fakeDocker{
-		containers: map[string]*container.InspectResponse{},
-		images:     map[string]bool{},
-		networks:   map[string]map[string]string{},
+		containers:  map[string]*container.InspectResponse{},
+		images:      map[string]bool{},
+		imageLabels: map[string]map[string]string{},
+		networks:    map[string]map[string]string{},
 	}
 }
 
@@ -222,14 +234,70 @@ func (f *fakeDocker) ContainerUpdate(_ context.Context, id string, opts client.C
 	return client.ContainerUpdateResult{Warnings: f.updateWarn}, nil
 }
 
-func (f *fakeDocker) ImageInspect(_ context.Context, image string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
+func (f *fakeDocker) ImageInspect(_ context.Context, ref string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("image-inspect " + image)
-	if !f.images[image] {
+	f.record("image-inspect " + ref)
+	if !f.images[ref] {
 		return client.ImageInspectResult{}, cerrdefs.ErrNotFound
 	}
-	return client.ImageInspectResult{}, nil
+	return client.ImageInspectResult{InspectResponse: image.InspectResponse{
+		Size:   f.imageSize,
+		Config: &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Labels: f.imageLabels[ref]}},
+	}}, nil
+}
+
+// ContainerCommit tags a new image with the container's labels plus the LABEL
+// changes. The fake has no filesystem to copy.
+func (f *fakeDocker) ContainerCommit(ctx context.Context, id string, opts client.ContainerCommitOptions) (client.ContainerCommitResult, error) {
+	if f.onCommit != nil {
+		f.onCommit(ctx)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("commit " + id)
+	f.lastCommit = opts
+	if f.commitErr != nil {
+		return client.ContainerCommitResult{}, f.commitErr
+	}
+	c := f.find(id)
+	if c == nil {
+		return client.ContainerCommitResult{}, cerrdefs.ErrNotFound
+	}
+	labels := maps.Clone(c.Config.Labels)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	for _, change := range opts.Changes {
+		if k, v, ok := strings.Cut(strings.TrimPrefix(change, "LABEL "), "="); ok {
+			labels[k] = v
+		}
+	}
+	f.images[opts.Reference] = true
+	f.imageLabels[opts.Reference] = labels
+	return client.ContainerCommitResult{ID: "sha256:" + opts.Reference}, nil
+}
+
+// ImageRemove removes an image no container uses, like the daemon without
+// force.
+func (f *fakeDocker) ImageRemove(_ context.Context, ref string, _ client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("image-remove " + ref)
+	if f.imageRemoveErr != nil {
+		return client.ImageRemoveResult{}, f.imageRemoveErr
+	}
+	if !f.images[ref] {
+		return client.ImageRemoveResult{}, cerrdefs.ErrNotFound
+	}
+	for _, c := range f.containers {
+		if c.Config != nil && c.Config.Image == ref {
+			return client.ImageRemoveResult{}, cerrdefs.ErrConflict.WithMessage("image is being used by a container")
+		}
+	}
+	delete(f.images, ref)
+	delete(f.imageLabels, ref)
+	return client.ImageRemoveResult{}, nil
 }
 
 func (f *fakeDocker) ImagePull(ctx context.Context, image string, _ client.ImagePullOptions) (client.ImagePullResponse, error) {
@@ -799,6 +867,310 @@ func TestActionsRefuseUnmanaged(t *testing.T) {
 	}
 	if len(f.containers) != 3 || f.containers["foreign"].State.Status != container.StateRunning {
 		t.Fatal("unmanaged containers were modified")
+	}
+}
+
+// addSource adds a managed container with resource limits to clone.
+func addSource(f *fakeDocker, state container.ContainerState) {
+	f.add("aaa", "dev", "ubuntu:24.04", managed, state)
+	f.containers["aaa"].HostConfig = &container.HostConfig{Resources: container.Resources{
+		Memory: 1 << 30, MemorySwap: 1 << 30, NanoCPUs: 2_000_000_000,
+	}}
+}
+
+func TestClone(t *testing.T) {
+	for _, state := range []container.ContainerState{container.StateRunning, container.StateExited} {
+		f := newFake()
+		addSource(f, state)
+
+		c, err := newService(f).Clone(t.Context(), "dev", "")
+		if err != nil {
+			t.Fatalf("%s: %v", state, err)
+		}
+		if c.Name != "dev-copy" || c.Status != StatusRunning || c.Memory != 1<<30 || c.ID == "aaa" {
+			t.Fatalf("%s: Clone() = %+v", state, c)
+		}
+		if !strings.HasPrefix(c.Image, "termote-clone/dev-copy:") {
+			t.Fatalf("%s: image = %q", state, c.Image)
+		}
+
+		commit := f.lastCommit
+		if commit.Reference != c.Image || commit.NoPause {
+			t.Fatalf("%s: commit = %+v, want the clone's image, paused", state, commit)
+		}
+		if f.imageLabels[c.Image][ManagedLabel] != "true" {
+			t.Fatalf("%s: image labels = %v", state, f.imageLabels[c.Image])
+		}
+
+		opts := f.lastCreate
+		if opts.Name != "dev-copy" || opts.Config.Image != c.Image || opts.Config.Labels[ManagedLabel] != "true" {
+			t.Fatalf("%s: create = %+v", state, opts)
+		}
+		if !slices.Equal(opts.Config.Entrypoint, []string{"sleep", "infinity"}) {
+			t.Fatalf("%s: entrypoint = %q", state, opts.Config.Entrypoint)
+		}
+		hc := opts.HostConfig
+		if hc.Init == nil || !*hc.Init || hc.NetworkMode != WorkloadsNetwork {
+			t.Fatalf("%s: host config = %+v", state, hc)
+		}
+		if hc.Memory != 1<<30 || hc.MemorySwap != 1<<30 || hc.NanoCPUs != 2_000_000_000 {
+			t.Fatalf("%s: resources = %+v, want the source's", state, hc.Resources)
+		}
+
+		// The source is neither restarted nor changed.
+		if slices.ContainsFunc(f.calls, func(call string) bool {
+			return call == "start aaa" || call == "stop aaa" || call == "remove aaa"
+		}) {
+			t.Fatalf("%s: calls = %q", state, f.calls)
+		}
+		if f.containers["aaa"].State.Status != state {
+			t.Fatalf("%s: source is now %s", state, f.containers["aaa"].State.Status)
+		}
+	}
+}
+
+func TestCloneWithoutLimits(t *testing.T) {
+	f := newFake()
+	f.add("aaa", "dev", "alpine", managed, container.StateRunning)
+	if _, err := newService(f).Clone(t.Context(), "aaa", "box"); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.lastCreate.HostConfig.Resources; r.Memory != 0 || r.MemorySwap != 0 || r.NanoCPUs != 0 {
+		t.Fatalf("resources = %+v, want none like the source", r)
+	}
+}
+
+func TestCloneNames(t *testing.T) {
+	f := newFake()
+	addSource(f, container.StateRunning)
+	// Names are global: unmanaged containers count.
+	f.add("bbb", "dev-copy", "alpine", nil, container.StateRunning)
+	f.add("ccc", "dev-copy-2", "alpine", managed, container.StateRunning)
+	svc := newService(f)
+
+	c, err := svc.Clone(t.Context(), "aaa", "")
+	if err != nil || c.Name != "dev-copy-3" {
+		t.Fatalf("Clone() = %+v, %v; want dev-copy-3", c, err)
+	}
+
+	c, err = svc.Clone(t.Context(), "aaa", "My_Box..2")
+	if err != nil || c.Name != "My_Box..2" {
+		t.Fatalf("Clone(My_Box..2) = %+v, %v", c, err)
+	}
+	if !strings.HasPrefix(c.Image, "termote-clone/my-box-2:") {
+		t.Fatalf("image = %q", c.Image)
+	}
+}
+
+func TestCloneName(t *testing.T) {
+	long := strings.Repeat("a", 63)
+	for _, tc := range []struct {
+		source string
+		taken  []string
+		want   string
+	}{
+		{"dev", nil, "dev-copy"},
+		{"dev", []string{"dev-copy", "dev-copy-2"}, "dev-copy-3"},
+		{long, nil, long[:58] + "-copy"},
+		{long, []string{long[:58] + "-copy"}, long[:56] + "-copy-2"},
+	} {
+		taken := map[string]bool{}
+		for _, n := range tc.taken {
+			taken[n] = true
+		}
+		got := cloneName(tc.source, taken)
+		if got != tc.want || !ValidName(got) {
+			t.Errorf("cloneName(%q, %q) = %q, want %q", tc.source, tc.taken, got, tc.want)
+		}
+	}
+}
+
+func TestImageComponent(t *testing.T) {
+	for in, want := range map[string]string{
+		"dev":        "dev",
+		"Dev-Box":    "dev-box",
+		"my_box.1-2": "my-box-1-2",
+		"a..b__c":    "a-b-c",
+		"x-":         "x",
+	} {
+		if got := imageComponent(in); got != want {
+			t.Errorf("imageComponent(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCloneErrors(t *testing.T) {
+	f := newFake()
+	addSource(f, container.StateRunning)
+	f.add("foreign", "db", "postgres", nil, container.StateRunning)
+	svc := newService(f)
+
+	for _, name := range []string{"a", "-x", "has space", strings.Repeat("a", 64)} {
+		f.calls = nil
+		if _, err := svc.Clone(t.Context(), "aaa", name); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("Clone(name %q) = %v, want ErrInvalidName", name, err)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("Clone(name %q) called docker: %q", name, f.calls)
+		}
+	}
+
+	for _, id := range []string{"foreign", "db", "missing", "a/b", ""} {
+		if _, err := svc.Clone(t.Context(), id, ""); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Clone(%q) = %v, want ErrNotFound", id, err)
+		}
+	}
+
+	for _, name := range []string{"dev", "db"} {
+		if _, err := svc.Clone(t.Context(), "aaa", name); !errors.Is(err, ErrNameConflict) {
+			t.Errorf("Clone(name %q) = %v, want ErrNameConflict", name, err)
+		}
+	}
+
+	if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "commit") }) {
+		t.Fatalf("committed: %q", f.calls)
+	}
+}
+
+func TestCloneFailureCleansUp(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*fakeDocker)
+		want error
+	}{
+		{"commit", func(f *fakeDocker) { f.commitErr = errors.New("disk full") }, nil},
+		{"vanished", func(f *fakeDocker) { f.commitErr = cerrdefs.ErrNotFound }, ErrNotFound},
+		{"create", func(f *fakeDocker) { f.createErr = errors.New("daemon exploded") }, nil},
+		{"name race", func(f *fakeDocker) { f.createErr = cerrdefs.ErrConflict }, ErrNameConflict},
+		{"start", func(f *fakeDocker) { f.startErr = errors.New("cannot start") }, ErrStart},
+		{"exit", func(f *fakeDocker) { f.exitOnStart = true }, ErrStart},
+	} {
+		f := newFake()
+		addSource(f, container.StateRunning)
+		tc.set(f)
+
+		_, err := newService(f).Clone(t.Context(), "aaa", "")
+		if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
+			t.Errorf("%s: Clone() = %v, want %v", tc.name, err, tc.want)
+		}
+		if len(f.images) != 0 {
+			t.Errorf("%s: images left behind: %v", tc.name, f.images)
+		}
+		if len(f.containers) != 1 || f.containers["aaa"] == nil {
+			t.Errorf("%s: containers = %v, want only the source", tc.name, slices.Collect(maps.Keys(f.containers)))
+		}
+	}
+}
+
+func TestCloneOutlivesRequest(t *testing.T) {
+	f := newFake()
+	addSource(f, container.StateRunning)
+	ctx, cancel := context.WithCancel(t.Context())
+	f.onCommit = func(commitCtx context.Context) {
+		cancel()
+		if commitCtx.Err() != nil {
+			t.Error("commit canceled with the request")
+		}
+	}
+
+	if _, err := newService(f).Clone(ctx, "aaa", ""); err != nil {
+		t.Fatalf("Clone() = %v, want the clone to complete", err)
+	}
+	if len(f.containers) != 2 {
+		t.Fatal("clone not created")
+	}
+}
+
+func TestCloneLogs(t *testing.T) {
+	f := newFake()
+	addSource(f, container.StateRunning)
+	f.imageSize = 123456
+	var buf strings.Builder
+	svc := New(Options{Docker: f, Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+	if _, err := svc.Clone(t.Context(), "aaa", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"committing container", "container committed", "size=123456", "duration="} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("log = %s, want %q", buf.String(), want)
+		}
+	}
+}
+
+func TestRemoveRemovesCloneImage(t *testing.T) {
+	f := newFake()
+	addSource(f, container.StateRunning)
+	svc := newService(f)
+	c, err := svc.Clone(t.Context(), "aaa", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Deleting the source leaves the clone and its image alone.
+	if err := svc.Remove(t.Context(), "aaa"); err != nil {
+		t.Fatal(err)
+	}
+	if f.containers[c.ID] == nil || !f.images[c.Image] {
+		t.Fatal("removing the source broke the clone")
+	}
+
+	// Another container from the same image keeps it.
+	other, err := svc.Create(t.Context(), "other", c.Image, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Remove(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !f.images[c.Image] {
+		t.Fatal("image removed while in use")
+	}
+	if err := svc.Remove(t.Context(), other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if f.images[c.Image] {
+		t.Fatal("clone image not removed with its last container")
+	}
+}
+
+func TestRemoveKeepsOtherImages(t *testing.T) {
+	f := newFake()
+	f.images["ubuntu:24.04"] = true
+	// Named like a clone image, but not labeled as Termote's.
+	f.images["termote-clone/x:1"] = true
+	f.add("aaa", "dev", "ubuntu:24.04", managed, container.StateRunning)
+	f.add("bbb", "fake", "termote-clone/x:1", managed, container.StateRunning)
+	svc := newService(f)
+
+	for _, id := range []string{"aaa", "bbb"} {
+		if err := svc.Remove(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !f.images["ubuntu:24.04"] || !f.images["termote-clone/x:1"] {
+		t.Fatalf("images = %v", f.images)
+	}
+	if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "image-remove") }) {
+		t.Fatalf("calls = %q", f.calls)
+	}
+}
+
+func TestRemoveCloneImageErrorsAreLogged(t *testing.T) {
+	f := newFake()
+	addSource(f, container.StateRunning)
+	var buf strings.Builder
+	svc := New(Options{Docker: f, Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+	c, err := svc.Clone(t.Context(), "aaa", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.imageRemoveErr = errors.New("daemon exploded")
+	// The container is gone: the image is a leftover, not a failure.
+	if err := svc.Remove(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "daemon exploded") {
+		t.Fatalf("log = %s, want the error", buf.String())
 	}
 }
 
