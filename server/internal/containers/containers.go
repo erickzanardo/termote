@@ -433,7 +433,7 @@ func (s *Service) Clone(ctx context.Context, id, name string) (Container, error)
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			// Docker completes a commit cut short by the timeout anyway,
 			// usually after the removal above: retry it in the background.
-			go s.discardLateImage(image)
+			go s.discardLateImage(ctx, image)
 		}
 		return Container{}, s.wrap("commit container", err)
 	}
@@ -517,11 +517,12 @@ func (s *Service) discardImage(ctx context.Context, image string) bool {
 // discardLateImage removes the image of a commit cut short by the clone's
 // timeout once Docker completes it, trying again after each of
 // s.lateImageDelays. If the image does not show up by then, it logs a warning
-// naming it.
-func (s *Service) discardLateImage(image string) {
+// naming it. Like discardImage, it ignores the cancellation and deadline of
+// ctx, which has already expired.
+func (s *Service) discardLateImage(ctx context.Context, image string) {
 	for _, d := range s.lateImageDelays {
 		time.Sleep(d)
-		if s.discardImage(context.Background(), image) {
+		if s.discardImage(ctx, image) {
 			s.logger.Info("image of timed-out clone removed", slog.String("image", image))
 			return
 		}
