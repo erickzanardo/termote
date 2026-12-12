@@ -351,6 +351,7 @@ func (s *Service) Create(ctx context.Context, name, image string, memory int64) 
 // It uses a fresh context: the request's may be what failed.
 func (s *Service) discard(ctx context.Context, id string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	if _, err := s.docker.ContainerRemove(ctx, id, removeOptions); err != nil {
 		s.logger.Error("remove container after failed start", slog.String("id", id), slog.Any("error", err))
 	}
@@ -482,6 +483,7 @@ func (s *Service) ensureImage(ctx context.Context, image string) error {
 	s.logger.Info("pulling image", slog.String("image", image))
 	start := time.Now()
 	pullCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pullTimeout)
+	defer cancel()
 	resp, err := s.docker.ImagePull(pullCtx, image, client.ImagePullOptions{})
 	if err != nil {
 		return pullError(image, err)
