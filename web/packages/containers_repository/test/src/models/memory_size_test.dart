@@ -30,7 +30,6 @@ void main() {
         ('.5g', 512 * MemorySize.mb),
         ('1t', 1 << 40),
         ('64k', 64 << 10),
-        ('256', 256 * MemorySize.mb),
         ('1048576b', MemorySize.mb),
       ]) {
         test('parses "$text"', () {
@@ -46,6 +45,9 @@ void main() {
         '1ib',
         '1..5g',
         '0',
+        '256',
+        '1073741824',
+        '0m',
         '0.5b',
         '1g 2',
         '99999999t',

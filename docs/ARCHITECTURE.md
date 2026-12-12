@@ -127,8 +127,11 @@ unlimited default or no maximum.
 running and stopped containers, needs no restart and leaves the filesystem
 alone. A running container gets the new limit at once (its cgroup's
 `memory.max`), a stopped one at its next start. A limit lower than what the
-container uses is accepted: the kernel reclaims memory and kills processes
-when it cannot, which the web app warns about.
+container uses is accepted: on cgroup v2, the kernel reclaims memory and kills
+processes when it cannot, which the web app warns about. On cgroup v1, the
+kernel refuses the limit when it cannot reclaim enough memory, and the request
+answers `400 invalid_memory` ("the container uses more memory than this
+limit").
 
 Memory limits come without swap: `MemorySwap` is set equal to `Memory`, on
 create and on update. Setting both on update is also required: when only
@@ -143,7 +146,7 @@ like one that does not exist.
 |---|---|---|
 | `GET /api/containers` | `200` `{"containers": [<container>…]}` | |
 | `POST /api/containers` | `201` `<container>` | `400` invalid name, image or memory, `409` name in use, `422` image not found or private, `502` registry, pull or start failure |
-| `PATCH /api/containers/{id}` | `200` `<container>` | `400` invalid body or memory (`invalid_memory`), `404` |
+| `PATCH /api/containers/{id}` | `200` `<container>` | `400` invalid body or memory (`invalid_memory`), including a limit below usage on cgroup v1, `404` |
 | `POST /api/containers/{id}/pause` | `204` | `404` unknown or unmanaged id |
 | `POST /api/containers/{id}/resume` | `204` | `404` |
 | `DELETE /api/containers/{id}` | `204` | `404` |

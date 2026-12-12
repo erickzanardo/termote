@@ -45,7 +45,10 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('A size such as 512m or 2g.'), findsOneWidget);
+      expect(
+        find.text('A size with a unit, such as 512m or 2g.'),
+        findsOneWidget,
+      );
       expect(find.byKey(lowerWarning), findsNothing);
       expect(
         find.byKey(const Key('changeMemoryDialog_error_text')),

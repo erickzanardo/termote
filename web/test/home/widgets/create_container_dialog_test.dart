@@ -68,7 +68,8 @@ void main() {
       expect(find.text('Memory limit'), findsOneWidget);
       expect(
         find.text(
-          "A size such as 512m or 2g. Leave blank for the server's default.",
+          'A size with a unit, such as 512m or 2g. '
+          "Leave blank for the server's default.",
         ),
         findsOneWidget,
       );
@@ -88,7 +89,10 @@ void main() {
         const CreateContainerState(name: 'alpha', memory: 'lots'),
       );
 
-      expect(find.text('Enter a size such as 512m or 2g.'), findsOneWidget);
+      expect(
+        find.text('Enter a size with a unit, such as 512m or 2g.'),
+        findsOneWidget,
+      );
       expect(
         tester.widget<FilledButton>(find.byKey(submitButton)).onPressed,
         isNull,

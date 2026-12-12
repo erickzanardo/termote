@@ -118,7 +118,10 @@ void main() {
     });
 
     for (final (error, text) in [
-      (MemoryInputError.invalid, 'Enter a size such as 512m or 2g.'),
+      (
+        MemoryInputError.invalid,
+        'Enter a size with a unit, such as 512m or 2g.',
+      ),
       (MemoryInputError.tooSmall, 'The minimum is 6 MB.'),
       (MemoryInputError.tooLarge, 'The maximum is 2 GB.'),
     ]) {

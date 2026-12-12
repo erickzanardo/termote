@@ -321,15 +321,15 @@
     "@memoryFieldLabel": {
         "description": "Label of the memory limit field"
     },
-    "memoryFieldHelper": "A size such as 512m or 2g.",
+    "memoryFieldHelper": "A size with a unit, such as 512m or 2g.",
     "@memoryFieldHelper": {
         "description": "Helper text of the memory limit field"
     },
-    "createContainerMemoryHelper": "A size such as 512m or 2g. Leave blank for the server's default.",
+    "createContainerMemoryHelper": "A size with a unit, such as 512m or 2g. Leave blank for the server's default.",
     "@createContainerMemoryHelper": {
         "description": "Helper text of the memory limit field when creating a container"
     },
-    "memoryFieldInvalid": "Enter a size such as 512m or 2g.",
+    "memoryFieldInvalid": "Enter a size with a unit, such as 512m or 2g.",
     "@memoryFieldInvalid": {
         "description": "Shown when the memory limit is not a size"
     },

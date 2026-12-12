@@ -3,6 +3,7 @@ package containers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"iter"
 	"log/slog"
@@ -524,6 +525,11 @@ func TestSetMemoryErrors(t *testing.T) {
 	if _, err := svc.SetMemory(t.Context(), "aaa", 1<<30); !errors.Is(err, ErrNotFound) {
 		t.Errorf("vanished: %v, want ErrNotFound", err)
 	}
+	// cgroup v1 refusing a limit below usage.
+	f.updateErr = errors.New(`Cannot update container aaa: failed to write "268435456" to "/sys/fs/cgroup/memory/docker/aaa/memory.limit_in_bytes": write /sys/fs/cgroup/memory/docker/aaa/memory.limit_in_bytes: device or resource busy`)
+	if _, err := svc.SetMemory(t.Context(), "aaa", 256<<20); !errors.Is(err, ErrInvalidMemory) || !strings.Contains(err.Error(), "uses more memory") {
+		t.Errorf("below usage on cgroup v1: %v, want ErrInvalidMemory", err)
+	}
 	f.updateErr = errors.New("daemon exploded")
 	if _, err := svc.SetMemory(t.Context(), "aaa", 1<<30); err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidMemory) {
 		t.Errorf("docker failure: %v", err)
@@ -558,6 +564,26 @@ func TestListSkipsVanished(t *testing.T) {
 	f.inspectErr = map[string]error{"bbb": errors.New("boom")}
 	if _, err := newService(f).List(t.Context()); err == nil {
 		t.Fatal("List() succeeded despite inspect failure")
+	}
+}
+
+func TestListManyContainers(t *testing.T) {
+	f := newFake()
+	const n = 3*listInspectLimit + 1
+	for i := range n {
+		id := fmt.Sprintf("c%03d", i)
+		f.add(id, id, "alpine", managed, container.StateRunning)
+		f.containers[id].HostConfig = &container.HostConfig{Resources: container.Resources{Memory: int64(i+1) << 20}}
+	}
+	got, err := newService(f).List(t.Context())
+	if err != nil || len(got) != n {
+		t.Fatalf("List() = %d containers, %v; want %d", len(got), err, n)
+	}
+	for i, c := range got {
+		// Kept in the order of the list, each with its own limit.
+		if want := fmt.Sprintf("c%03d", i); c.ID != want || c.Memory != int64(i+1)<<20 {
+			t.Fatalf("List()[%d] = %+v, want %s with %d MiB", i, c, want, i+1)
+		}
 	}
 }
 

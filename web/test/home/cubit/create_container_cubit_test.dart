@@ -187,6 +187,24 @@ void main() {
         ],
       );
 
+      for (final status in [
+        CreateContainerStatus.inProgress,
+        CreateContainerStatus.failure,
+      ]) {
+        blocTest<CreateContainerCubit, CreateContainerState>(
+          'leaves a blank field blank once submitted ($status)',
+          setUp: () =>
+              when(() => containersRepository.memoryLimits())
+                  .thenAnswer((_) async => limits),
+          build: buildCubit,
+          seed: () => CreateContainerState(status: status),
+          act: (cubit) => cubit.loadMemoryLimits(),
+          expect: () => [
+            CreateContainerState(status: status, memoryLimits: limits),
+          ],
+        );
+      }
+
       blocTest<CreateContainerCubit, CreateContainerState>(
         'leaves the field blank without a default',
         setUp: () => when(

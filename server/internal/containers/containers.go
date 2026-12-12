@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -193,6 +194,9 @@ func memoryResources(memory int64) container.Resources {
 	return container.Resources{Memory: memory, MemorySwap: memory}
 }
 
+// listInspectLimit bounds the concurrent inspects of a List.
+const listInspectLimit = 8
+
 // List returns the managed containers, running or not.
 func (s *Service) List(ctx context.Context) ([]Container, error) {
 	res, err := s.docker.ContainerList(ctx, client.ContainerListOptions{
@@ -202,33 +206,61 @@ func (s *Service) List(ctx context.Context) ([]Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)
 	}
-	out := make([]Container, 0, len(res.Items))
+	items := make([]container.Summary, 0, len(res.Items))
 	for _, c := range res.Items {
 		// Defense in depth: never report a container without the label, even
 		// if the filter were ignored.
-		if c.Labels[ManagedLabel] != "true" {
-			continue
+		if c.Labels[ManagedLabel] == "true" {
+			items = append(items, c)
 		}
-		var name string
-		if len(c.Names) > 0 {
-			name = strings.TrimPrefix(c.Names[0], "/")
-		}
-		// The list has no resource limits: read them from an inspect.
-		info, err := s.docker.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
-		if cerrdefs.IsNotFound(err) {
-			continue // removed since the list
-		}
+	}
+
+	// The list has no resource limits: read them from an inspect per
+	// container, a few at a time.
+	found := make([]*Container, len(items))
+	errs := make([]error, len(items))
+	sem := make(chan struct{}, listInspectLimit)
+	var wg sync.WaitGroup
+	for i, c := range items {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			info, err := s.docker.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+			if cerrdefs.IsNotFound(err) {
+				return // removed since the list
+			}
+			if err != nil {
+				errs[i] = fmt.Errorf("inspect container: %w", err)
+				return
+			}
+			var name string
+			if len(c.Names) > 0 {
+				name = strings.TrimPrefix(c.Names[0], "/")
+			}
+			found[i] = &Container{
+				ID:      c.ID,
+				Name:    name,
+				Image:   c.Image,
+				Status:  status(c.State),
+				Created: time.Unix(c.Created, 0).UTC(),
+				Memory:  memoryOf(info.Container),
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
-			return nil, fmt.Errorf("inspect container: %w", err)
+			return nil, err
 		}
-		out = append(out, Container{
-			ID:      c.ID,
-			Name:    name,
-			Image:   c.Image,
-			Status:  status(c.State),
-			Created: time.Unix(c.Created, 0).UTC(),
-			Memory:  memoryOf(info.Container),
-		})
+	}
+
+	out := make([]Container, 0, len(items))
+	for _, c := range found {
+		if c != nil {
+			out = append(out, *c)
+		}
 	}
 	return out, nil
 }
@@ -319,7 +351,6 @@ func (s *Service) Create(ctx context.Context, name, image string, memory int64) 
 // It uses a fresh context: the request's may be what failed.
 func (s *Service) discard(ctx context.Context, id string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
 	if _, err := s.docker.ContainerRemove(ctx, id, removeOptions); err != nil {
 		s.logger.Error("remove container after failed start", slog.String("id", id), slog.Any("error", err))
 	}
@@ -330,7 +361,8 @@ func (s *Service) discard(ctx context.Context, id string) {
 // a stopped one at its next start. Its filesystem and processes are kept.
 //
 // A limit below what the container uses makes the kernel reclaim memory, and
-// kill processes when it cannot.
+// kill processes when it cannot. On cgroup v1, the kernel refuses it instead
+// when it cannot reclaim enough, and SetMemory returns ErrInvalidMemory.
 func (s *Service) SetMemory(ctx context.Context, id string, memory int64) (Container, error) {
 	if err := s.checkMemory(memory); err != nil {
 		return Container{}, err
@@ -342,6 +374,11 @@ func (s *Service) SetMemory(ctx context.Context, id string, memory int64) (Conta
 	resources := memoryResources(memory)
 	res, err := s.docker.ContainerUpdate(ctx, info.ID, client.ContainerUpdateOptions{Resources: &resources})
 	if err != nil {
+		// cgroup v1 refuses a limit below usage the kernel cannot reclaim:
+		// writing memory.limit_in_bytes fails with EBUSY.
+		if strings.Contains(err.Error(), "device or resource busy") {
+			return Container{}, fmt.Errorf("%w: the container uses more memory than this limit", ErrInvalidMemory)
+		}
 		return Container{}, s.wrap("update container", err)
 	}
 	for _, w := range res.Warnings {
@@ -445,7 +482,6 @@ func (s *Service) ensureImage(ctx context.Context, image string) error {
 	s.logger.Info("pulling image", slog.String("image", image))
 	start := time.Now()
 	pullCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pullTimeout)
-	defer cancel()
 	resp, err := s.docker.ImagePull(pullCtx, image, client.ImagePullOptions{})
 	if err != nil {
 		return pullError(image, err)

@@ -38,17 +38,22 @@ abstract final class MemorySize {
 
   /// Parses a size such as `512m`, `512 MB`, `1.5g` or `2GiB` into bytes.
   ///
-  /// A number without a unit is in megabytes; with only a `b`, in bytes.
+  /// A unit is required: a number alone is refused rather than guessed, as
+  /// Docker reads it as bytes where people often mean megabytes. Bytes take a
+  /// `b`, as in `1073741824b`.
   /// Returns `null` when [text] is not a size, or is under one byte.
   static int? parse(String text) {
     final match = _pattern.firstMatch(text.trim().toLowerCase());
     if (match == null) return null;
     final unit = match.group(2);
-    final suffix = match.group(3);
-    if (unit == null && suffix == 'ib') return null;
-    final multiplier = unit != null
-        ? _multipliers[unit]!
-        : (suffix == null ? mb : 1);
+    final int multiplier;
+    if (unit != null) {
+      multiplier = _multipliers[unit]!;
+    } else if (match.group(3) == 'b') {
+      multiplier = 1;
+    } else {
+      return null;
+    }
     final bytes = double.parse(match.group(1)!) * multiplier;
     if (bytes < 1 || bytes > _maxBytes) return null;
     return bytes.floor();

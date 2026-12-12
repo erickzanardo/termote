@@ -21,8 +21,8 @@ class CreateContainerCubit extends Cubit<CreateContainerState> {
       emit(_edited(state.copyWith(memory: memory)));
 
   /// Loads the memory limits, and fills in the default limit unless a value
-  /// was typed already. Without them, the field accepts any size from
-  /// Docker's minimum.
+  /// was typed already or the form was submitted. Without them, the field
+  /// accepts any size from Docker's minimum.
   Future<void> loadMemoryLimits() async {
     try {
       final limits = await _containersRepository.memoryLimits();
@@ -30,7 +30,10 @@ class CreateContainerCubit extends Cubit<CreateContainerState> {
       emit(
         state.copyWith(
           memoryLimits: limits,
-          memory: state.memory.isEmpty && limits.defaultMemory > 0
+          memory:
+              state.status == CreateContainerStatus.initial &&
+                  state.memory.isEmpty &&
+                  limits.defaultMemory > 0
               ? MemorySize.format(limits.defaultMemory)
               : null,
         ),
