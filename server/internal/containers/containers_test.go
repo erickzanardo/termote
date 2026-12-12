@@ -54,6 +54,13 @@ type fakeDocker struct {
 	onCommit       func(context.Context)
 	lastCommit     client.ContainerCommitOptions
 	imageRemoveErr error
+	// lateCommit makes a failed commit complete anyway, right after the
+	// first attempt to remove its image.
+	lateCommit bool
+	lateImage  string
+	// imageChildren marks images other images are built on: like the
+	// classic image store, removing one only untags it.
+	imageChildren map[string]bool
 }
 
 func newFake() *fakeDocker {
@@ -258,6 +265,9 @@ func (f *fakeDocker) ContainerCommit(ctx context.Context, id string, opts client
 	f.record("commit " + id)
 	f.lastCommit = opts
 	if f.commitErr != nil {
+		if f.lateCommit {
+			f.lateImage = opts.Reference
+		}
 		return client.ContainerCommitResult{}, f.commitErr
 	}
 	c := f.find(id)
@@ -288,6 +298,10 @@ func (f *fakeDocker) ImageRemove(_ context.Context, ref string, _ client.ImageRe
 		return client.ImageRemoveResult{}, f.imageRemoveErr
 	}
 	if !f.images[ref] {
+		if f.lateImage == ref {
+			f.images[ref] = true
+			f.lateImage = ""
+		}
 		return client.ImageRemoveResult{}, cerrdefs.ErrNotFound
 	}
 	for _, c := range f.containers {
@@ -297,7 +311,11 @@ func (f *fakeDocker) ImageRemove(_ context.Context, ref string, _ client.ImageRe
 	}
 	delete(f.images, ref)
 	delete(f.imageLabels, ref)
-	return client.ImageRemoveResult{}, nil
+	res := client.ImageRemoveResult{Items: []image.DeleteResponse{{Untagged: ref}}}
+	if !f.imageChildren[ref] {
+		res.Items = append(res.Items, image.DeleteResponse{Deleted: "sha256:" + ref})
+	}
+	return res, nil
 }
 
 func (f *fakeDocker) ImagePull(ctx context.Context, image string, _ client.ImagePullOptions) (client.ImagePullResponse, error) {
@@ -1081,6 +1099,32 @@ func TestCloneOutlivesRequest(t *testing.T) {
 	}
 }
 
+func TestCloneTimeoutRemovesLateImage(t *testing.T) {
+	f := newFake()
+	addSource(f, container.StateRunning)
+	f.onCommit = func(ctx context.Context) { <-ctx.Done() }
+	f.commitErr = context.DeadlineExceeded
+	f.lateCommit = true
+	svc := newService(f)
+	svc.cloneTimeout = time.Millisecond
+	svc.lateImageDelays = []time.Duration{0, 0}
+
+	if _, err := svc.Clone(t.Context(), "aaa", ""); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Clone() = %v, want the timeout", err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		f.mu.Lock()
+		images := len(f.images)
+		f.mu.Unlock()
+		if images == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("image of the timed-out commit left behind")
+		}
+	}
+}
+
 func TestCloneLogs(t *testing.T) {
 	f := newFake()
 	addSource(f, container.StateRunning)
@@ -1152,6 +1196,26 @@ func TestRemoveKeepsOtherImages(t *testing.T) {
 	}
 	if slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "image-remove") }) {
 		t.Fatalf("calls = %q", f.calls)
+	}
+}
+
+func TestRemoveCloneImageUntaggedOnly(t *testing.T) {
+	f := newFake()
+	addSource(f, container.StateRunning)
+	var buf strings.Builder
+	svc := New(Options{Docker: f, Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+	c, err := svc.Clone(t.Context(), "aaa", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With the classic image store, Docker only untags an image another
+	// image is built on.
+	f.imageChildren = map[string]bool{c.Image: true}
+	if err := svc.Remove(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "clone image removed") || !strings.Contains(buf.String(), "clone image untagged but kept") {
+		t.Fatalf("log = %s, want the image untagged but kept", buf.String())
 	}
 }
 

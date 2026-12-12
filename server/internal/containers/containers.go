@@ -52,6 +52,10 @@ const cloneImageRepo = "termote-clone/"
 // up) is the only way not to leave a stray image behind.
 const cloneTimeout = 30 * time.Minute
 
+// lateImageDelays are the waits between the attempts to remove the image of a
+// commit cut short by cloneTimeout, which Docker may still complete later.
+var lateImageDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
+
 // pullTimeout bounds an image pull. Pulls are detached from the request, so a
 // client that gives up on a slow create does not waste a partial download:
 // the image is then ready when the user tries again.
@@ -152,6 +156,9 @@ type Service struct {
 	memoryMax    int64
 	nanoCPUs     int64
 	logger       *slog.Logger
+
+	cloneTimeout    time.Duration
+	lateImageDelays []time.Duration
 }
 
 // New returns a Service.
@@ -167,6 +174,9 @@ func New(opts Options) *Service {
 		memoryMax:    opts.MemoryMax,
 		nanoCPUs:     int64(opts.CPUs * 1e9),
 		logger:       logger,
+
+		cloneTimeout:    cloneTimeout,
+		lateImageDelays: lateImageDelays,
 	}
 }
 
@@ -388,7 +398,7 @@ func (s *Service) Clone(ctx context.Context, id, name string) (Container, error)
 	if err != nil {
 		return Container{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cloneTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cloneTimeout)
 	defer cancel()
 
 	// Check the name before the commit, which may be slow. Docker names are
@@ -419,8 +429,12 @@ func (s *Service) Clone(ctx context.Context, id, name string) (Container, error)
 		Comment:   "Termote clone of " + srcName,
 		Changes:   []string{"LABEL " + ManagedLabel + "=true"},
 	}); err != nil {
-		// A commit cut short by the timeout may still complete in Docker.
 		s.discardImage(ctx, image)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// Docker completes a commit cut short by the timeout anyway,
+			// usually after the removal above: retry it in the background.
+			go s.discardLateImage(image)
+		}
 		return Container{}, s.wrap("commit container", err)
 	}
 	var size int64
@@ -488,21 +502,40 @@ func imageComponent(name string) string {
 }
 
 // discardImage removes the image of a failed clone, so it is not left
-// behind. It uses a fresh context: the clone's may be what failed.
-func (s *Service) discardImage(ctx context.Context, image string) {
+// behind, and reports whether it removed one. It uses a fresh context: the
+// clone's may be what failed.
+func (s *Service) discardImage(ctx context.Context, image string) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	if _, err := s.docker.ImageRemove(ctx, image, client.ImageRemoveOptions{PruneChildren: true}); err != nil && !cerrdefs.IsNotFound(err) {
+	_, err := s.docker.ImageRemove(ctx, image, client.ImageRemoveOptions{PruneChildren: true})
+	if err != nil && !cerrdefs.IsNotFound(err) {
 		s.logger.Error("remove image after failed clone", slog.String("image", image), slog.Any("error", err))
 	}
+	return err == nil
+}
+
+// discardLateImage removes the image of a commit cut short by the clone's
+// timeout once Docker completes it, trying again after each of
+// s.lateImageDelays. If the image does not show up by then, it logs a warning
+// naming it.
+func (s *Service) discardLateImage(image string) {
+	for _, d := range s.lateImageDelays {
+		time.Sleep(d)
+		if s.discardImage(context.Background(), image) {
+			s.logger.Info("image of timed-out clone removed", slog.String("image", image))
+			return
+		}
+	}
+	s.logger.Warn("image of timed-out clone may be left behind", slog.String("image", image))
 }
 
 // removeCloneImage removes image if it is a Termote clone image that no
 // container uses any more. Without force, Docker refuses to remove an image
 // that another container (running or not) uses: it is then kept, and removed
 // with the last of them. With Docker's classic image store (not containerd),
-// it also refuses while the image of a clone of a clone is built on it: such
-// an image stays until removed by hand.
+// an image that the image of a clone of a clone is built on cannot be deleted
+// either, but Docker does not refuse: it only removes the tag, and the image
+// stays as a dangling <none> image until pruned once the later clone is gone.
 func (s *Service) removeCloneImage(ctx context.Context, image string) {
 	if !strings.HasPrefix(image, cloneImageRepo) {
 		return
@@ -517,10 +550,16 @@ func (s *Service) removeCloneImage(ctx context.Context, image string) {
 	if res.Config == nil || res.Config.Labels[ManagedLabel] != "true" {
 		return
 	}
-	_, err = s.docker.ImageRemove(ctx, image, client.ImageRemoveOptions{PruneChildren: true})
+	removed, err := s.docker.ImageRemove(ctx, image, client.ImageRemoveOptions{PruneChildren: true})
+	deleted := false
+	for _, item := range removed.Items {
+		deleted = deleted || item.Deleted != ""
+	}
 	switch {
-	case err == nil:
+	case err == nil && deleted:
 		s.logger.Info("clone image removed", slog.String("image", image))
+	case err == nil:
+		s.logger.Info("clone image untagged but kept: a clone of it is built on it", slog.String("image", image))
 	case cerrdefs.IsConflict(err):
 		s.logger.Info("clone image kept: still in use", slog.String("image", image))
 	case !cerrdefs.IsNotFound(err):

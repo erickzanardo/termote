@@ -152,7 +152,10 @@ containers, so those count too. The server:
 2. creates and starts the clone from that image like `POST /api/containers`
    does (`sleep infinity` entrypoint, `Init`, the workloads network, the
    managed label), with the source's memory, swap and CPU limits;
-3. on any failure, removes the clone image and container it created.
+3. on any failure, removes the clone image and container it created. Docker
+   completes a commit cut short by the 30-minute timeout anyway, usually
+   after that removal: the server tries again in the background for about 80
+   minutes, then logs a warning naming the image if it never showed up.
 
 Only the filesystem is copied: running processes, open shells and memory are
 not. `docker commit` skips volumes; Termote mounts none today, and copying
@@ -165,10 +168,11 @@ must not time out the response sooner.
 `DELETE /api/containers/{id}` also removes the container's image when it is a
 labeled `termote-clone/` image no other container uses. Deleting a source
 does not affect its clones, which have their own image. With Docker's classic
-image store, an image that a clone of a clone is built on cannot be removed
-while the later clone exists, and stays when its container is deleted: remove
-it with `docker rmi` once that clone is gone. Docker's containerd image store
-has no such dependency.
+image store, an image that a clone of a clone is built on cannot be deleted
+while the later clone exists: Docker only removes its tag, so it stays as a
+dangling `<none>` image (the server logs `clone image untagged but kept`).
+`docker image prune` removes it once that clone is gone. Docker's containerd
+image store has no such dependency.
 
 `{id}` accepts a container ID, an unambiguous ID prefix or a name. A container
 without the `termote.managed=true` label answers `404` on every route, exactly

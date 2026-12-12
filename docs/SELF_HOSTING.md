@@ -402,9 +402,11 @@ Do not run untrusted code in them as if they were a sandbox.
   a Docker image (`termote-clone/<name>:<timestamp>`), so each clone takes
   about as much disk space as the files its source added to its image.
   Deleting a clone from the portal also deletes its image once no other
-  container uses it. `docker images 'termote-clone/*'` lists them; with
-  Docker's classic image store, the image of a clone that was itself cloned
-  stays until removed with `docker rmi` after both are deleted.
+  container uses it. `docker images 'termote-clone/*'` lists them. With
+  Docker's classic image store, deleting a clone that was itself cloned only
+  untags its image, which stays as a dangling `<none>` image that this
+  command does not list: run `docker image prune` once the later clone is
+  deleted too.
 
 ## Troubleshooting
 
