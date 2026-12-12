@@ -329,8 +329,8 @@ func TestContainersActions(t *testing.T) {
 	}
 }
 
-func postClone(t *testing.T, path, body string, c *http.Cookie) *http.Request {
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+func postClone(t *testing.T, body string, c *http.Cookie) *http.Request {
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/containers/abc/clone", strings.NewReader(body))
 	r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
 	return r
 }
@@ -340,7 +340,7 @@ func TestContainersClone(t *testing.T) {
 	h := newContainersRouter(svc)
 	c := loginCookie(t, h)
 
-	rec := doReq(t, h, postClone(t, "/api/containers/abc/clone", `{"name":"dev-2"}`, c))
+	rec := doReq(t, h, postClone(t, `{"name":"dev-2"}`, c))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
@@ -355,7 +355,7 @@ func TestContainersClone(t *testing.T) {
 	// The body and the name are optional.
 	for _, body := range []string{"", "{}", `{"name":""}`} {
 		svc.gotName = "unset"
-		rec := doReq(t, h, postClone(t, "/api/containers/abc/clone", body, c))
+		rec := doReq(t, h, postClone(t, body, c))
 		if rec.Code != http.StatusCreated || svc.gotName != "" {
 			t.Errorf("body %q: status = %d, name = %q", body, rec.Code, svc.gotName)
 		}
@@ -363,7 +363,7 @@ func TestContainersClone(t *testing.T) {
 
 	for _, body := range []string{"not json", `{"name":1}`, `{"name":"a","memory":1}`, `{} {}`} {
 		svc.gotAction = ""
-		rec := doReq(t, h, postClone(t, "/api/containers/abc/clone", body, c))
+		rec := doReq(t, h, postClone(t, body, c))
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("body %q: status = %d, want 400", body, rec.Code)
 		}
@@ -384,7 +384,7 @@ func TestContainersClone(t *testing.T) {
 		{errors.New("boom"), http.StatusBadGateway, "docker_error"},
 	} {
 		svc.err = tc.err
-		rec := doReq(t, h, postClone(t, "/api/containers/abc/clone", "", c))
+		rec := doReq(t, h, postClone(t, "", c))
 		if rec.Code != tc.status {
 			t.Errorf("%v: status = %d, want %d", tc.err, rec.Code, tc.status)
 		}
