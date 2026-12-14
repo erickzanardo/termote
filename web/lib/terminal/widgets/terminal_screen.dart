@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:termote/terminal/models/option_key_mode.dart';
 import 'package:termote/terminal/widgets/terminal_input_handler.dart';
 import 'package:xterm/xterm.dart' as xterm;
 
@@ -19,7 +20,7 @@ class TerminalScreen extends StatefulWidget {
     required this.output,
     required this.onInput,
     required this.onResize,
-    this.optionAsMeta = false,
+    this.optionKeyMode = OptionKeyMode.compose,
     this.shortcuts = const {},
     this.focusNode,
     this.autofocus = false,
@@ -36,8 +37,8 @@ class TerminalScreen extends StatefulWidget {
   /// Called when the number of `cols` and `rows` that fit the widget changes.
   final void Function(int cols, int rows) onResize;
 
-  /// Whether Option acts as Meta on macOS; see [termoteInputHandler].
-  final bool optionAsMeta;
+  /// What the Option keys do on macOS; see [termoteInputHandler].
+  final OptionKeyMode optionKeyMode;
 
   /// Shortcuts handled before the key reaches the shell, on top of copy and
   /// paste (see [terminalShortcuts]). Their intents are looked up in the
@@ -56,7 +57,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
   late final xterm.Terminal _terminal = xterm.Terminal(
     maxLines: 10000,
     platform: terminalPlatform(defaultTargetPlatform),
-    inputHandler: termoteInputHandler(optionAsMeta: widget.optionAsMeta),
+    inputHandler: termoteInputHandler(optionKeyMode: widget.optionKeyMode),
     onOutput: (data) => widget.onInput(data),
     onResize: (cols, rows, _, _) => widget.onResize(cols, rows),
   );
@@ -76,9 +77,9 @@ class _TerminalScreenState extends State<TerminalScreen> {
       _resetModes();
       _subscription = widget.output.listen(_terminal.write);
     }
-    if (widget.optionAsMeta != oldWidget.optionAsMeta) {
+    if (widget.optionKeyMode != oldWidget.optionKeyMode) {
       _terminal.inputHandler = termoteInputHandler(
-        optionAsMeta: widget.optionAsMeta,
+        optionKeyMode: widget.optionKeyMode,
       );
     }
   }

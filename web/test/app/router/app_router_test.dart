@@ -171,6 +171,7 @@ void main() {
         // Settles without the endless connecting progress indicator.
       ).thenThrow(const TerminalConnectionFailure('refused'));
       final preferences = MockSharedPreferencesAsync();
+      when(() => preferences.getString(any())).thenAnswer((_) async => null);
       when(() => preferences.getBool(any())).thenAnswer((_) async => null);
       await tester.pumpWidget(
         MultiRepositoryProvider(

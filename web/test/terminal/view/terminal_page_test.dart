@@ -75,8 +75,9 @@ void main() {
         sessions.add(fake);
         return fake.session;
       });
+      when(() => preferences.getString(any())).thenAnswer((_) async => null);
       when(() => preferences.getBool(any())).thenAnswer((_) async => null);
-      when(() => preferences.setBool(any(), any())).thenAnswer((_) async {});
+      when(() => preferences.setString(any(), any())).thenAnswer((_) async {});
     });
 
     Future<void> pumpPage(WidgetTester tester, {String? name = 'alpha'}) async {
@@ -138,8 +139,9 @@ void main() {
       expect(find.text('Terminal: alpha'), findsOneWidget);
       expect(tiles(tester), hasLength(1));
       verifyOpened(1);
-      verify(() => preferences.getBool(TerminalSettingsCubit.optionAsMetaKey))
-          .called(1);
+      verify(
+        () => preferences.getString(TerminalSettingsCubit.optionKeyModeKey),
+      ).called(1);
     });
 
     testWidgets('shows the container id when the name is unknown', (
@@ -616,7 +618,7 @@ void main() {
       await tester.tap(menuButton());
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const Key('terminalMenuButton_optionAsMeta_menuItem')),
+        find.byKey(const Key('terminalMenuButton_optionKey_header')),
         defaultTargetPlatform == TargetPlatform.macOS
             ? findsOneWidget
             : findsNothing,
@@ -667,38 +669,52 @@ void main() {
     group('on macOS', () {
       final macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
 
-      Finder optionAsMetaItem() =>
-          find.byKey(const Key('terminalMenuButton_optionAsMeta_menuItem'));
+      Finder optionKeyItem(OptionKeyMode mode) =>
+          find.byKey(Key('terminalMenuButton_optionKey_${mode.name}_menuItem'));
 
-      testWidgets('turns Option as Meta on and off', (tester) async {
+      bool checked(WidgetTester tester, OptionKeyMode mode) => tester
+          .widget<CheckedPopupMenuItem<Object>>(optionKeyItem(mode))
+          .checked;
+
+      testWidgets('picks what the Option keys do', (tester) async {
         await pumpPage(tester);
 
         await tester.tap(menuButton());
         await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<CheckedPopupMenuItem<Object>>(optionAsMetaItem())
-              .checked,
-          isFalse,
-        );
-        await tester.tap(optionAsMetaItem());
-        await tester.pumpAndSettle();
+        expect(find.text('Option key'), findsOneWidget);
+        expect(checked(tester, OptionKeyMode.compose), isTrue);
+        expect(checked(tester, OptionKeyMode.leftMeta), isFalse);
+        expect(checked(tester, OptionKeyMode.bothMeta), isFalse);
 
-        verify(
-          () =>
-              preferences.setBool(TerminalSettingsCubit.optionAsMetaKey, true),
-        ).called(1);
-        expect(tiles(tester).single.focusNode.hasFocus, isTrue);
+        for (final (mode, label) in [
+          (OptionKeyMode.leftMeta, 'Left Option is Meta'),
+          (OptionKeyMode.bothMeta, 'Both Option keys are Meta'),
+          (OptionKeyMode.compose, 'Option composes characters'),
+        ]) {
+          if (mode != OptionKeyMode.leftMeta) {
+            await tester.tap(menuButton());
+            await tester.pumpAndSettle();
+          }
+          expect(find.text(label), findsOneWidget);
+          await tester.tap(optionKeyItem(mode));
+          await tester.pumpAndSettle();
 
-        await tester.tap(menuButton());
-        await tester.pumpAndSettle();
-        await tester.tap(optionAsMetaItem());
-        await tester.pumpAndSettle();
+          verify(
+            () => preferences.setString(
+              TerminalSettingsCubit.optionKeyModeKey,
+              mode.name,
+            ),
+          ).called(1);
+          expect(tiles(tester).single.focusNode.hasFocus, isTrue);
 
-        verify(
-          () =>
-              preferences.setBool(TerminalSettingsCubit.optionAsMetaKey, false),
-        ).called(1);
+          await tester.tap(menuButton());
+          await tester.pumpAndSettle();
+          for (final other in OptionKeyMode.values) {
+            expect(checked(tester, other), other == mode);
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+        }
       }, variant: macOS);
     });
   });

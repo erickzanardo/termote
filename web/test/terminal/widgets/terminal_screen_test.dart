@@ -21,14 +21,17 @@ void main() {
 
     tearDown(() => output.close());
 
-    Widget buildSubject({Stream<String>? stream, bool optionAsMeta = false}) {
+    Widget buildSubject({
+      Stream<String>? stream,
+      OptionKeyMode optionKeyMode = OptionKeyMode.compose,
+    }) {
       return MaterialApp(
         home: Scaffold(
           body: TerminalScreen(
             output: stream ?? output.stream,
             onInput: inputs.add,
             onResize: (cols, rows) => sizes.add((cols, rows)),
-            optionAsMeta: optionAsMeta,
+            optionKeyMode: optionKeyMode,
             autofocus: true,
           ),
         ),
@@ -122,8 +125,29 @@ void main() {
       terminalOf(tester).keyInput(xterm.TerminalKey.keyB, alt: true);
       expect(inputs, isEmpty);
 
-      await tester.pumpWidget(buildSubject(optionAsMeta: true));
+      await tester.pumpWidget(
+        buildSubject(optionKeyMode: OptionKeyMode.bothMeta),
+      );
       terminalOf(tester).keyInput(xterm.TerminalKey.keyB, alt: true);
+      expect(inputs, equals(['\x1bb']));
+
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('tells left Option from right Option on macOS', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      await tester.pumpWidget(
+        buildSubject(optionKeyMode: OptionKeyMode.leftMeta),
+      );
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altRight);
+      terminalOf(tester).keyInput(xterm.TerminalKey.keyB, alt: true);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altRight);
+      expect(inputs, isEmpty);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      terminalOf(tester).keyInput(xterm.TerminalKey.keyB, alt: true);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
       expect(inputs, equals(['\x1bb']));
 
       debugDefaultTargetPlatformOverride = null;

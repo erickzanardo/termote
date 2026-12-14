@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:termote/terminal/terminal.dart';
 import 'package:xterm/xterm.dart';
@@ -69,7 +70,7 @@ void main() {
       });
 
       test('sends Option+key as ESC + the plain key as Meta', () {
-        final meta = termoteInputHandler(optionAsMeta: true);
+        final meta = termoteInputHandler(optionKeyMode: OptionKeyMode.bothMeta);
         expect(
           meta(event(TerminalKey.keyB, alt: true, platform: macos)),
           '\x1bb',
@@ -119,6 +120,76 @@ void main() {
 
     test('ignores keys it has no mapping for', () {
       expect(handler(event(TerminalKey.enter, alt: true)), isNull);
+    });
+
+    group('with left and right Option', () {
+      final left = {LogicalKeyboardKey.altLeft};
+      final right = {LogicalKeyboardKey.altRight};
+      final both = {LogicalKeyboardKey.altLeft, LogicalKeyboardKey.altRight};
+      final held = {'left': left, 'right': right, 'both': both};
+
+      String? press(
+        OptionKeyMode mode,
+        Set<LogicalKeyboardKey> keys,
+        TerminalTargetPlatform platform, {
+        TerminalKey key = TerminalKey.keyB,
+        bool shift = false,
+      }) => MetaInputHandler(optionKeyMode: mode, keysPressed: () => keys)(
+        event(key, alt: true, shift: shift, platform: platform),
+      );
+
+      const expected = {
+        OptionKeyMode.compose: {'left': null, 'right': null, 'both': null},
+        OptionKeyMode.leftMeta: {
+          'left': '\x1bb',
+          'right': null,
+          'both': '\x1bb',
+        },
+        OptionKeyMode.bothMeta: {
+          'left': '\x1bb',
+          'right': '\x1bb',
+          'both': '\x1bb',
+        },
+      };
+
+      for (final mode in OptionKeyMode.values) {
+        for (final MapEntry(key: name, value: keys) in held.entries) {
+          test('on macOS in ${mode.name} with $name Option held', () {
+            expect(
+              press(mode, keys, TerminalTargetPlatform.macos),
+              expected[mode]![name],
+            );
+          });
+        }
+      }
+
+      for (final platform in [
+        TerminalTargetPlatform.linux,
+        TerminalTargetPlatform.windows,
+      ]) {
+        test('ignores the mode on ${platform.name}', () {
+          for (final mode in OptionKeyMode.values) {
+            for (final keys in held.values) {
+              expect(press(mode, keys, platform), '\x1bb');
+            }
+          }
+        });
+      }
+
+      test('keeps mapping keys the same way with left Option as Meta', () {
+        const macos = TerminalTargetPlatform.macos;
+        String? leftPress(TerminalKey key, {bool shift = false}) =>
+            press(OptionKeyMode.leftMeta, left, macos, key: key, shift: shift);
+        expect(leftPress(TerminalKey.keyF), '\x1bf');
+        expect(leftPress(TerminalKey.keyB, shift: true), '\x1bB');
+        expect(leftPress(TerminalKey.digit2), '\x1b2');
+        expect(leftPress(TerminalKey.period), '\x1b.');
+        expect(leftPress(TerminalKey.period, shift: true), isNull);
+        expect(
+          press(OptionKeyMode.leftMeta, right, macos, key: TerminalKey.digit2),
+          isNull,
+        );
+      });
     });
   });
 }

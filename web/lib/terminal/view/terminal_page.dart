@@ -11,6 +11,7 @@ import 'package:termote/l10n/l10n.dart';
 import 'package:termote/terminal/bloc/terminal_bloc.dart';
 import 'package:termote/terminal/cubit/terminal_settings_cubit.dart';
 import 'package:termote/terminal/leave_guard/leave_guard.dart';
+import 'package:termote/terminal/models/option_key_mode.dart';
 import 'package:termote/terminal/tiling/tiling.dart';
 import 'package:termote/terminal/widgets/terminal_screen.dart';
 import 'package:termote/terminal/widgets/terminal_tile.dart';
@@ -373,7 +374,7 @@ class TerminalSessionEndedBanner extends StatelessWidget {
   }
 }
 
-enum _TerminalMenuItem { optionAsMeta, keyboardShortcuts }
+enum _TerminalMenuItem { keyboardShortcuts }
 
 /// Overflow menu with the terminal settings and keyboard shortcuts.
 class TerminalMenuButton extends StatelessWidget {
@@ -387,32 +388,45 @@ class TerminalMenuButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final cubit = context.watch<TerminalSettingsCubit>();
-    final optionAsMeta = cubit.state.optionAsMeta;
-    return PopupMenuButton<_TerminalMenuItem>(
+    final optionKeyMode = cubit.state.optionKeyMode;
+    String optionKeyModeLabel(OptionKeyMode mode) => switch (mode) {
+      OptionKeyMode.compose => l10n.terminalOptionComposeLabel,
+      OptionKeyMode.leftMeta => l10n.terminalLeftOptionMetaLabel,
+      OptionKeyMode.bothMeta => l10n.terminalBothOptionsMetaLabel,
+    };
+    // Picks an OptionKeyMode or a _TerminalMenuItem.
+    return PopupMenuButton<Object>(
       key: const Key('terminalMenuButton_popupMenuButton'),
       tooltip: l10n.terminalMenuTooltip,
       onSelected: (item) async {
-        switch (item) {
-          case _TerminalMenuItem.optionAsMeta:
-            unawaited(cubit.setOptionAsMeta(enabled: !optionAsMeta));
-          case _TerminalMenuItem.keyboardShortcuts:
-            await showDialog<void>(
-              context: context,
-              builder: (_) => const KeyboardShortcutsDialog(),
-            );
+        if (item is OptionKeyMode) {
+          unawaited(cubit.setOptionKeyMode(item));
+        } else {
+          await showDialog<void>(
+            context: context,
+            builder: (_) => const KeyboardShortcutsDialog(),
+          );
         }
         onClosed?.call();
       },
       onCanceled: onClosed,
       itemBuilder: (context) => [
         // Alt is always Meta elsewhere; only Option has a choice.
-        if (defaultTargetPlatform == TargetPlatform.macOS)
-          CheckedPopupMenuItem(
-            key: const Key('terminalMenuButton_optionAsMeta_menuItem'),
-            value: _TerminalMenuItem.optionAsMeta,
-            checked: optionAsMeta,
-            child: Text(l10n.terminalOptionAsMetaLabel),
+        if (defaultTargetPlatform == TargetPlatform.macOS) ...[
+          PopupMenuItem(
+            key: const Key('terminalMenuButton_optionKey_header'),
+            enabled: false,
+            child: Text(l10n.terminalOptionKeyHeader),
           ),
+          for (final mode in OptionKeyMode.values)
+            CheckedPopupMenuItem(
+              key: Key('terminalMenuButton_optionKey_${mode.name}_menuItem'),
+              value: mode,
+              checked: mode == optionKeyMode,
+              child: Text(optionKeyModeLabel(mode)),
+            ),
+          const PopupMenuDivider(),
+        ],
         PopupMenuItem(
           key: const Key('terminalMenuButton_keyboardShortcuts_menuItem'),
           value: _TerminalMenuItem.keyboardShortcuts,

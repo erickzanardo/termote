@@ -244,9 +244,21 @@
     "@terminalMenuTooltip": {
         "description": "Tooltip of the terminal overflow menu"
     },
-    "terminalOptionAsMetaLabel": "Use Option as Meta",
-    "@terminalOptionAsMetaLabel": {
-        "description": "Menu item that makes the macOS Option key act as Meta"
+    "terminalOptionKeyHeader": "Option key",
+    "@terminalOptionKeyHeader": {
+        "description": "Header of the terminal menu items that choose what the macOS Option keys do"
+    },
+    "terminalOptionComposeLabel": "Option composes characters",
+    "@terminalOptionComposeLabel": {
+        "description": "Menu item that leaves both macOS Option keys composing characters"
+    },
+    "terminalLeftOptionMetaLabel": "Left Option is Meta",
+    "@terminalLeftOptionMetaLabel": {
+        "description": "Menu item that makes the left macOS Option key act as Meta, while the right one composes characters"
+    },
+    "terminalBothOptionsMetaLabel": "Both Option keys are Meta",
+    "@terminalBothOptionsMetaLabel": {
+        "description": "Menu item that makes both macOS Option keys act as Meta"
     },
     "terminalRetryButton": "Retry",
     "@terminalRetryButton": {
