@@ -1,11 +1,11 @@
 part of 'terminal_settings_cubit.dart';
 
 final class TerminalSettingsState extends Equatable {
-  const new({this.optionAsMeta = false});
+  const new({this.optionKeyMode = OptionKeyMode.compose});
 
-  /// Whether Option acts as Meta on macOS instead of composing characters.
-  final bool optionAsMeta;
+  /// What the Option keys do on macOS.
+  final OptionKeyMode optionKeyMode;
 
   @override
-  List<Object?> get props => [optionAsMeta];
+  List<Object?> get props => [optionKeyMode];
 }

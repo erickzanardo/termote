@@ -5,6 +5,7 @@ import 'package:terminal_repository/terminal_repository.dart';
 import 'package:termote/l10n/l10n.dart';
 import 'package:termote/terminal/bloc/terminal_bloc.dart';
 import 'package:termote/terminal/cubit/terminal_settings_cubit.dart';
+import 'package:termote/terminal/models/option_key_mode.dart';
 import 'package:termote/terminal/tiling/tiling.dart';
 import 'package:termote/terminal/widgets/terminal_screen.dart';
 import 'package:termote/terminal/widgets/tile_shortcuts.dart';
@@ -46,8 +47,8 @@ class TerminalTile extends StatelessWidget {
     final output = context.select<TerminalBloc, Stream<String>?>(
       (bloc) => bloc.state.output,
     );
-    final optionAsMeta = context.select<TerminalSettingsCubit, bool>(
-      (cubit) => cubit.state.optionAsMeta,
+    final optionKeyMode = context.select<TerminalSettingsCubit, OptionKeyMode>(
+      (cubit) => cubit.state.optionKeyMode,
     );
     final colorScheme = Theme.of(context).colorScheme;
 
@@ -100,7 +101,7 @@ class TerminalTile extends StatelessWidget {
                   onInput: (data) => bloc.add(TerminalInputSent(data)),
                   onResize: (cols, rows) =>
                       bloc.add(TerminalResized(cols: cols, rows: rows)),
-                  optionAsMeta: optionAsMeta,
+                  optionKeyMode: optionKeyMode,
                   shortcuts: tileShortcuts(defaultTargetPlatform),
                   focusNode: focusNode,
                 ),
